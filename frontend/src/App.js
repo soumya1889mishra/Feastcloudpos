@@ -1,56 +1,54 @@
-import { useEffect } from "react";
 import "@/App.css";
-import { BrowserRouter, Routes, Route } from "react-router-dom";
-import axios from "axios";
-import { HOME } from "@/constants/testIds";
+import "@/index.css";
+import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import { Toaster } from "sonner";
+import { I18nProvider } from "@/lib/i18n";
+import { getUser } from "@/lib/api";
 
-const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
-const API = `${BACKEND_URL}/api`;
+import Login from "@/pages/Login";
+import TaskFeed from "@/pages/TaskFeed";
+import POS from "@/pages/POS";
+import KDS from "@/pages/KDS";
+import Inventory from "@/pages/Inventory";
+import Recipes from "@/pages/Recipes";
+import Attendance from "@/pages/Attendance";
+import Dashboard from "@/pages/Dashboard";
+import Layout from "@/components/Layout";
 
-const Home = () => {
-  const helloWorldApi = async () => {
-    try {
-      const response = await axios.get(`${API}/`);
-      console.log(response.data.message);
-    } catch (e) {
-      console.error(e, `errored out requesting / api`);
-    }
-  };
-
-  useEffect(() => {
-    helloWorldApi();
-  }, []);
-
-  return (
-    <div>
-      <header className="App-header">
-        <a
-          data-testid={HOME.emergentLink}
-          className="App-link"
-          href="https://emergent.sh"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <img src="https://avatars.githubusercontent.com/in/1201222?s=120&u=2686cf91179bbafbc7a71bfbc43004cf9ae1acea&v=4" />
-        </a>
-        <p className="mt-5">Building something incredible ~!</p>
-      </header>
-    </div>
-  );
-};
-
-function App() {
-  return (
-    <div className="App">
-      <BrowserRouter>
-        <Routes>
-          <Route path="/" element={<Home />}>
-            <Route index element={<Home />} />
-          </Route>
-        </Routes>
-      </BrowserRouter>
-    </div>
-  );
+function Private({ children, dark }) {
+  const user = getUser();
+  if (!user) return <Navigate to="/login" replace />;
+  return <Layout dark={dark}>{children}</Layout>;
 }
 
-export default App;
+function Root() {
+  const user = getUser();
+  if (!user) return <Navigate to="/login" replace />;
+  const target =
+    user.role === "chef" ? "/kds" :
+    user.role === "cashier" ? "/pos" :
+    (user.role === "owner" || user.role === "manager") ? "/dashboard" : "/tasks";
+  return <Navigate to={target} replace />;
+}
+
+export default function App() {
+  return (
+    <I18nProvider>
+      <BrowserRouter>
+        <Toaster position="top-right" richColors />
+        <Routes>
+          <Route path="/login" element={<Login />} />
+          <Route path="/" element={<Root />} />
+          <Route path="/tasks" element={<Private><TaskFeed /></Private>} />
+          <Route path="/pos" element={<Private><POS /></Private>} />
+          <Route path="/kds" element={<Private><KDS /></Private>} />
+          <Route path="/inventory" element={<Private><Inventory /></Private>} />
+          <Route path="/recipes" element={<Private><Recipes /></Private>} />
+          <Route path="/attendance" element={<Private><Attendance /></Private>} />
+          <Route path="/dashboard" element={<Private><Dashboard /></Private>} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </BrowserRouter>
+    </I18nProvider>
+  );
+}
