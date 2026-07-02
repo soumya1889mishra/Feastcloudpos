@@ -19,6 +19,8 @@ import Payroll from "@/pages/Payroll";
 import Onboarding from "@/pages/Onboarding";
 import Settings from "@/pages/Settings";
 import VendorAccept from "@/pages/VendorAccept";
+import Production from "@/pages/Production";
+import Organization from "@/pages/Organization";
 import Layout from "@/components/Layout";
 
 function Private({ children, dark }) {
@@ -57,6 +59,8 @@ export default function App() {
           <Route path="/payroll" element={<Private><Payroll /></Private>} />
           <Route path="/onboarding" element={<Private><Onboarding /></Private>} />
           <Route path="/settings" element={<Private><Settings /></Private>} />
+          <Route path="/production" element={<Private><Production /></Private>} />
+          <Route path="/organization" element={<Private><Organization /></Private>} />
           <Route path="/vendor/accept/:poId" element={<VendorAccept />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

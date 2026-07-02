@@ -2,14 +2,34 @@ import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 import { Card } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, BarChart, Bar } from "recharts";
-import { TrendingUp, IndianRupee, ShoppingBag, AlertTriangle, ListTodo } from "lucide-react";
+import { TrendingUp, IndianRupee, ShoppingBag, AlertTriangle, ListTodo, Sparkles, RefreshCw, AlertOctagon } from "lucide-react";
+import ReactMarkdown from "react-markdown";
 
 export default function Dashboard() {
   const { t } = useI18n();
   const [d, setD] = useState(null);
+  const [insights, setInsights] = useState("");
+  const [loadingInsights, setLoadingInsights] = useState(false);
+  const [dlq, setDlq] = useState([]);
 
-  useEffect(() => { api.get("/dashboard/summary").then((r) => setD(r.data)); }, []);
+  const loadInsights = async () => {
+    setLoadingInsights(true);
+    try { const { data } = await api.get("/dashboard/insights"); setInsights(data.insights); }
+    catch { setInsights("Could not fetch insights"); }
+    finally { setLoadingInsights(false); }
+  };
+
+  useEffect(() => {
+    api.get("/dashboard/summary").then((r) => setD(r.data));
+    api.get("/webhooks/dlq").then((r) => setDlq(r.data)).catch(() => {});
+  }, []);
+
+  const redrive = async (id) => {
+    try { await api.post(`/webhooks/dlq/${id}/redrive`); setDlq(dlq.filter((x) => x.id !== id)); }
+    catch { /* ignore */ }
+  };
 
   if (!d) return <div className="py-16 text-center text-muted-foreground">Loading…</div>;
 
@@ -93,6 +113,42 @@ export default function Dashboard() {
           </div>
         )}
       </Card>
+      <Card className="p-5 border-primary/40 bg-gradient-to-br from-primary/5 to-accent/5" data-testid="insights-card">
+        <div className="flex items-center justify-between mb-3">
+          <div className="text-sm font-semibold flex items-center gap-2">
+            <Sparkles className="h-4 w-4 text-primary" /> AI daily brief
+          </div>
+          <Button size="sm" variant="outline" onClick={loadInsights} disabled={loadingInsights} data-testid="insights-generate-btn">
+            <RefreshCw className={`h-3.5 w-3.5 ${loadingInsights ? "animate-spin" : ""}`} /> {insights ? "Refresh" : "Generate"}
+          </Button>
+        </div>
+        {insights ? (
+          <div className="prose prose-sm max-w-none [&>*]:leading-relaxed">
+            <ReactMarkdown>{insights}</ReactMarkdown>
+          </div>
+        ) : (
+          <div className="text-sm text-muted-foreground italic">Click Generate to get a natural-language brief from AI (revenue, wastage, variance, top actions).</div>
+        )}
+      </Card>
+
+      {dlq.length > 0 && (
+        <Card className="p-5 border-destructive/40 bg-destructive/5" data-testid="dlq-card">
+          <div className="text-sm font-semibold flex items-center gap-2 mb-3 text-destructive">
+            <AlertOctagon className="h-4 w-4" /> Webhook DLQ · {dlq.length} pending
+          </div>
+          <div className="space-y-2">
+            {dlq.slice(0, 5).map((e) => (
+              <div key={e.id} className="flex items-center justify-between p-2 rounded bg-card border border-border">
+                <div>
+                  <div className="text-sm font-medium uppercase mono">{e.source} · {e.reason}</div>
+                  <div className="text-[10px] text-muted-foreground mono">{new Date(e.created_at).toLocaleString()}</div>
+                </div>
+                <Button size="sm" variant="outline" onClick={() => redrive(e.id)} data-testid={`dlq-redrive-${e.id}`}>Redrive</Button>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
     </div>
   );
 }

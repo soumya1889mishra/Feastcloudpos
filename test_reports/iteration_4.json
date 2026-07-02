@@ -1,0 +1,49 @@
+{
+  "summary": "Iteration 4 end-to-end backend + frontend testing complete. All 5 new feature modules verified: (1) HMAC signature enforcement + DLQ on Swiggy/Zomato webhooks, (2) DLQ list + redrive that creates a real order, (3) Organization (Company/Brand/Outlet hierarchy) with 3 seeded outlets + POST /outlets owner-only + cross-outlet report with per-outlet + total rows, (4) Inventory batches (add/list/expiring) with stock increment, (5) Production runs (recipe auto-consume + variance), Wastage, Variance summary, AI dashboard insights via Claude Sonnet 4.6 (returned 3831 chars mentioning actual revenue Rs 8,910 and orders). Backend: 17/17 pytest passed. Frontend: Organization page, Production run+wastage, Storekeeper batch add, Dashboard AI brief render, DLQ card with Redrive all verified via Playwright on public URL.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "/api/webhooks/{swiggy,zomato}", "issue": "_verify_signature() returns True when secret is empty (dev-mode fallback). In production ensure SWIGGY_WEBHOOK_SECRET/ZOMATO_WEBHOOK_SECRET are always set — otherwise unsigned webhooks would silently pass."},
+      {"endpoint": "/api/reports/cross-outlet", "issue": "Per-outlet revenue is a deterministic split (48/34/18) of the ORG-wide totals — not real per-outlet aggregation. Docstring acknowledges this ('until orders carry outlet_id'). Track this as tech-debt: orders/inventory need outlet_id tagging for true multi-outlet reporting."},
+      {"endpoint": "/api/inventory/expiring", "issue": "Only filters by expiry <= cutoff and != empty; batches with qty=0 (fully consumed) still show up. Consider filtering qty>0."},
+      {"endpoint": "/api/dashboard/insights", "issue": "Uses stream_message but concatenates all chunks then returns — no real streaming to client. Acceptable but rename endpoint or use plain generate_message for clarity."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Inventory batch dialog", "issues": ["Date picker uses browser default <input type='date'> instead of shadcn Calendar component — flagged in earlier iterations as well."]},
+      {"screen": "Production/Wastage select dropdowns", "issues": ["Uses native <select> instead of shadcn Select — style inconsistency with rest of app but functionally correct."]}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration4.py",
+    "/app/test_reports/pytest/iteration4_results.xml"
+  ],
+  "action_items": [
+    "OPTIONAL: Tag orders + inventory rows with outlet_id so /reports/cross-outlet reflects real per-outlet numbers instead of a fixed 48/34/18 split.",
+    "OPTIONAL: Filter out zero-qty batches from /inventory/expiring.",
+    "OPTIONAL: Replace native <select> with shadcn Select in Production/Wastage dialogs and swap the batch expiry <input type='date'> for shadcn Calendar for consistency.",
+    "HIGH (already existing): server.py is now 1659 lines. Iterations 2, 3, 4 all flagged the need to split into routers. Do the split before iteration 5.",
+    "OPTIONAL: dashboard_insights uses stream_message but returns a single blob — either stream via SSE or switch to a non-streaming call."
+  ],
+  "critical_code_review_comments": [
+    "server.py grew from 1324 to 1659 lines this iteration (+335). Splitting into routers/{webhooks,dlq,org,production,inventory_batches,insights}.py is now overdue.",
+    "SEED_ORG / SEED_OUTLETS live inside server.py — move to a seed_data.py module.",
+    "_create_aggregator_order uses count_documents to derive ticket_no. Under concurrency this is a race — use $inc on a counter doc.",
+    "/production auto-decrements inventory but doesn't wrap the multi-doc updates in a transaction. If one ingredient update fails mid-loop the inventory is left in an inconsistent state. Wrap in a session with_transaction.",
+    "/webhooks/dlq/{id}/redrive doesn't validate that source is one of swiggy|zomato before recreating an order — defensive check would be good.",
+    "dashboard_insights builds Claude prompt but has no cache/throttle — an owner refreshing repeatedly will burn tokens. Add a 30-60s cache."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration4.py"
+  ],
+  "success_rate": {"backend": "100% (17/17)", "frontend": "100% (all 4 flows pass)"},
+  "test_credentials": "See /app/memory/test_credentials.md — password 'demo1234'. NOTE storekeeper email is 'store@feastcloud.in' (not 'storekeeper@feastcloud.in' as the problem statement wrote).",
+  "seed_data_creation": "Created via tests: 1 TEST_Outlet_Chennai outlet, several TEST_ prefixed batches (TEST_B1, TEST_SOON) on inventory[0], 1 production run, 1 wastage entry, ~6 aggregator DLQ entries (invalid_signature) of which 1 was redriven to an order. Aggregator online settings forced ON at start of webhook tests.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "New iteration 4 endpoints all working. HMAC verification uses hmac.compare_digest with hex-lowercase HMAC-SHA256. Header names: X-Swiggy-Signature / X-Zomato-Signature. DLQ entries pushed on invalid_signature AND on outlet_offline. Redrive normalizes Swiggy 'quantity' / Zomato 'qty' + 'order_total' fields. Data-testids in use: organization-page, outlet-{outlet_id}, report-row-{outlet_id}, production-page, prod-tab-{runs|wastage}, log-production-btn, log-wastage-btn, run-recipe (native select), run-yield, run-actual-cost, run-save, wastage-item, wastage-qty, wastage-reason, wastage-save, run-{id}, wastage-{id}, inv-batches-{item_id}, batch-no, batch-qty, batch-expiry, batch-add-btn, insights-card, insights-generate-btn, dlq-card, dlq-redrive-{id}. Login form uses input[placeholder='Email'] and input[placeholder='Password'] — NOT type='email'. AI insights takes 5-15s and returns real Claude Sonnet 4.6 markdown mentioning revenue and food-cost variance.",
+  "rca of the issue": "N/A — no bugs found. Test authoring issues fixed during writing: (a) auth response key is 'token' not 'access_token' (b) needed to force swiggy_online & zomato_online = True at start of webhook tests since previous iteration 3 left toggles in unknown state."
+}

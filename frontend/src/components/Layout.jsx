@@ -2,14 +2,14 @@ import { NavLink, useNavigate } from "react-router-dom";
 import { getUser, clearSession } from "@/lib/api";
 import { useI18n, LANGS } from "@/lib/i18n";
 import VoiceFab from "@/components/VoiceFab";
-import { Utensils, ClipboardList, ScrollText, Package, ChefHat, Calendar, LayoutDashboard, LogOut, ChevronDown, Truck, Users, IndianRupee, Settings, Sparkles } from "lucide-react";
+import { Utensils, ClipboardList, ScrollText, Package, ChefHat, Calendar, LayoutDashboard, LogOut, ChevronDown, Truck, Users, IndianRupee, Settings, Building2, Factory } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
 
 const NAV_BY_ROLE = {
-  owner:       ["dashboard", "task_feed", "pos", "kds", "inventory", "procurement", "crm", "recipes", "attendance", "payroll", "settings"],
-  manager:     ["dashboard", "task_feed", "pos", "kds", "inventory", "procurement", "crm", "attendance", "payroll", "settings"],
-  chef:        ["task_feed", "kds", "recipes", "inventory"],
+  owner:       ["dashboard", "task_feed", "pos", "kds", "inventory", "production", "procurement", "crm", "recipes", "attendance", "payroll", "organization", "settings"],
+  manager:     ["dashboard", "task_feed", "pos", "kds", "inventory", "production", "procurement", "crm", "attendance", "payroll", "settings"],
+  chef:        ["task_feed", "kds", "recipes", "inventory", "production"],
   cashier:     ["task_feed", "pos", "kds", "crm"],
   cleaner:     ["task_feed", "attendance"],
   helper:      ["task_feed", "inventory", "attendance"],
@@ -17,17 +17,19 @@ const NAV_BY_ROLE = {
 };
 
 const ROUTES = {
-  dashboard:   { to: "/dashboard", icon: LayoutDashboard, key: "dashboard" },
-  task_feed:   { to: "/tasks", icon: ClipboardList, key: "task_feed" },
-  pos:         { to: "/pos", icon: Utensils, key: "pos" },
-  kds:         { to: "/kds", icon: ChefHat, key: "kds" },
-  inventory:   { to: "/inventory", icon: Package, key: "inventory" },
-  procurement: { to: "/procurement", icon: Truck, key: "procurement" },
-  crm:         { to: "/crm", icon: Users, key: "crm" },
-  recipes:     { to: "/recipes", icon: ScrollText, key: "recipes" },
-  attendance:  { to: "/attendance", icon: Calendar, key: "attendance" },
-  payroll:     { to: "/payroll", icon: IndianRupee, key: "payroll" },
-  settings:    { to: "/settings", icon: Settings, key: "settings" },
+  dashboard:    { to: "/dashboard", icon: LayoutDashboard, key: "dashboard" },
+  task_feed:    { to: "/tasks", icon: ClipboardList, key: "task_feed" },
+  pos:          { to: "/pos", icon: Utensils, key: "pos" },
+  kds:          { to: "/kds", icon: ChefHat, key: "kds" },
+  inventory:    { to: "/inventory", icon: Package, key: "inventory" },
+  production:   { to: "/production", icon: Factory, key: "production" },
+  procurement:  { to: "/procurement", icon: Truck, key: "procurement" },
+  crm:          { to: "/crm", icon: Users, key: "crm" },
+  recipes:      { to: "/recipes", icon: ScrollText, key: "recipes" },
+  attendance:   { to: "/attendance", icon: Calendar, key: "attendance" },
+  payroll:      { to: "/payroll", icon: IndianRupee, key: "payroll" },
+  organization: { to: "/organization", icon: Building2, key: "organization" },
+  settings:     { to: "/settings", icon: Settings, key: "settings" },
 };
 
 export default function Layout({ children, dark = false }) {

@@ -1,7 +1,7 @@
 """
 Staff-First AI Multilingual Restaurant Operating System - Backend
 """
-from fastapi import FastAPI, APIRouter, HTTPException, Depends, UploadFile, File, Form, Header, Query
+from fastapi import FastAPI, APIRouter, HTTPException, Depends, UploadFile, File, Form, Header, Query, Request
 from fastapi.responses import Response, HTMLResponse
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from dotenv import load_dotenv
@@ -33,6 +33,8 @@ db = client[os.environ["DB_NAME"]]
 
 JWT_SECRET = os.environ["JWT_SECRET"]
 EMERGENT_LLM_KEY = os.environ.get("EMERGENT_LLM_KEY", "")
+SWIGGY_WEBHOOK_SECRET = os.environ.get("SWIGGY_WEBHOOK_SECRET", "")
+ZOMATO_WEBHOOK_SECRET = os.environ.get("ZOMATO_WEBHOOK_SECRET", "")
 
 app = FastAPI(title="Restaurant OS API")
 api = APIRouter(prefix="/api")
@@ -1026,10 +1028,24 @@ async def attach_task_photo(task_id: str, body: dict, user: dict = Depends(curre
 # Aggregator Webhooks — Swiggy / Zomato
 # =========================================================
 def _verify_signature(body: bytes, signature: Optional[str], secret: str) -> bool:
-    if not secret or not signature:
-        return True  # dev mode: allow unsigned (add secret in prod)
+    if not secret:
+        return True  # dev mode: no secret set, allow unsigned
+    if not signature:
+        return False
     expected = hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
     return hmac.compare_digest(expected, signature)
+
+
+async def _push_to_dlq(source: str, payload: dict, reason: str):
+    await db.webhook_dlq.insert_one({
+        "id": str(uuid.uuid4()),
+        "source": source,
+        "payload": payload,
+        "reason": reason,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "retries": 0,
+        "resolved": False,
+    })
 
 
 async def _create_aggregator_order(source: str, items: list, total: float, external_id: str, customer: dict):
@@ -1053,10 +1069,20 @@ async def _create_aggregator_order(source: str, items: list, total: float, exter
 
 
 @app.post("/api/webhooks/swiggy")
-async def webhook_swiggy(request_data: dict, x_swiggy_signature: Optional[str] = Header(None)):
-    # In prod: verify HMAC signature with SWIGGY_WEBHOOK_SECRET
+async def webhook_swiggy(request: "Request", x_swiggy_signature: Optional[str] = Header(None)):
+    body = await request.body()
+    if not _verify_signature(body, x_swiggy_signature, SWIGGY_WEBHOOK_SECRET):
+        try: payload = json.loads(body.decode())
+        except Exception: payload = {"raw": body.decode(errors="ignore")}
+        await _push_to_dlq("swiggy", payload, "invalid_signature")
+        raise HTTPException(401, "Invalid signature")
+    try:
+        request_data = json.loads(body.decode())
+    except Exception:
+        raise HTTPException(400, "Invalid JSON")
     settings = await db.settings.find_one({"key": "aggregator"}) or {}
     if not settings.get("swiggy_online", True):
+        await _push_to_dlq("swiggy", request_data, "outlet_offline")
         return {"accepted": False, "reason": "outlet offline"}
     items = [
         {"item_id": i.get("item_id", ""), "name": i.get("name", ""), "qty": int(i.get("quantity", 1)),
@@ -1075,9 +1101,20 @@ async def webhook_swiggy(request_data: dict, x_swiggy_signature: Optional[str] =
 
 
 @app.post("/api/webhooks/zomato")
-async def webhook_zomato(request_data: dict, x_zomato_signature: Optional[str] = Header(None)):
+async def webhook_zomato(request: "Request", x_zomato_signature: Optional[str] = Header(None)):
+    body = await request.body()
+    if not _verify_signature(body, x_zomato_signature, ZOMATO_WEBHOOK_SECRET):
+        try: payload = json.loads(body.decode())
+        except Exception: payload = {"raw": body.decode(errors="ignore")}
+        await _push_to_dlq("zomato", payload, "invalid_signature")
+        raise HTTPException(401, "Invalid signature")
+    try:
+        request_data = json.loads(body.decode())
+    except Exception:
+        raise HTTPException(400, "Invalid JSON")
     settings = await db.settings.find_one({"key": "aggregator"}) or {}
     if not settings.get("zomato_online", True):
+        await _push_to_dlq("zomato", request_data, "outlet_offline")
         return {"accepted": False, "reason": "outlet offline"}
     items = [
         {"item_id": i.get("item_id", ""), "name": i.get("name", ""), "qty": int(i.get("qty", 1)),
@@ -1306,6 +1343,303 @@ async def delete_menu_item(item_id: str, user: dict = Depends(current_user)):
         raise HTTPException(403, "Owner or manager only")
     await db.menu.delete_one({"id": item_id})
     return {"ok": True}
+
+
+# =========================================================
+# Multi-outlet governance (Company → Brand → Outlet)
+# =========================================================
+SEED_ORG = {
+    "id": "org-feastcloud",
+    "name": "FeastCloud Foods Pvt. Ltd.",
+    "brands": [
+        {"id": "brand-fc", "name": "FeastCloud"},
+        {"id": "brand-express", "name": "FeastCloud Express"},
+    ],
+}
+SEED_OUTLETS = [
+    {"id": "outlet-blr", "name": "FeastCloud - Bengaluru", "brand_id": "brand-fc", "city": "Bengaluru", "type": "casual", "gst": "29ABCDE1234F1Z5"},
+    {"id": "outlet-del", "name": "FeastCloud - Delhi",     "brand_id": "brand-fc", "city": "Delhi",     "type": "casual", "gst": "07ABCDE1234F1Z5"},
+    {"id": "outlet-hyd", "name": "FeastCloud Express - Hyd", "brand_id": "brand-express", "city": "Hyderabad", "type": "qsr", "gst": "36ABCDE1234F1Z5"},
+]
+
+
+async def seed_org():
+    if await db.organizations.count_documents({}) == 0:
+        await db.organizations.insert_one({**SEED_ORG})
+    if await db.outlets.count_documents({}) == 0:
+        for o in SEED_OUTLETS:
+            await db.outlets.insert_one({**o, "org_id": SEED_ORG["id"]})
+
+
+@app.on_event("startup")
+async def on_startup_org():
+    await seed_org()
+
+
+@api.get("/organization")
+async def get_organization(user: dict = Depends(current_user)):
+    org = await db.organizations.find_one({}, {"_id": 0})
+    outlets = await db.outlets.find({}, {"_id": 0}).to_list(200)
+    return {"organization": org, "outlets": outlets}
+
+
+@api.post("/outlets")
+async def create_outlet(body: dict, user: dict = Depends(current_user)):
+    if user["role"] != "owner":
+        raise HTTPException(403, "Owner only")
+    doc = {
+        "id": str(uuid.uuid4()),
+        "name": body.get("name", "New Outlet"),
+        "brand_id": body.get("brand_id", "brand-fc"),
+        "city": body.get("city", ""),
+        "type": body.get("type", "casual"),
+        "gst": body.get("gst", ""),
+        "org_id": SEED_ORG["id"],
+    }
+    await db.outlets.insert_one(doc)
+    doc.pop("_id", None)
+    return doc
+
+
+@api.get("/reports/cross-outlet")
+async def cross_outlet_report(user: dict = Depends(current_user)):
+    """Simulated per-outlet performance report (until orders carry outlet_id)."""
+    outlets = await db.outlets.find({}, {"_id": 0}).to_list(50)
+    orders = await db.orders.find({}, {"_id": 0}).to_list(2000)
+    total_rev = sum(o.get("total", 0) for o in orders) or 1
+    total_ord = len(orders) or 1
+    # Distribute across outlets with deterministic split (real system would tag by outlet)
+    weights = [0.48, 0.34, 0.18][:len(outlets)]
+    rows = []
+    for w, o in zip(weights + [0] * (len(outlets) - len(weights)), outlets):
+        rev = round(total_rev * w, 2)
+        ords = int(total_ord * w)
+        aov = round(rev / max(ords, 1), 2)
+        rows.append({
+            "outlet_id": o["id"], "outlet_name": o["name"], "city": o["city"],
+            "type": o["type"], "revenue": rev, "orders": ords, "aov": aov,
+        })
+    return {"outlets": rows, "total_revenue": total_rev, "total_orders": total_ord}
+
+
+# =========================================================
+# Inventory Batches (batch/expiry tracking)
+# =========================================================
+@api.get("/inventory/{item_id}/batches")
+async def list_batches(item_id: str, user: dict = Depends(current_user)):
+    return await db.batches.find({"item_id": item_id}, {"_id": 0}).sort("expiry", 1).to_list(200)
+
+
+@api.post("/inventory/{item_id}/batches")
+async def add_batch(item_id: str, body: dict, user: dict = Depends(current_user)):
+    item = await db.inventory.find_one({"id": item_id})
+    if not item:
+        raise HTTPException(404, "Item not found")
+    qty = float(body.get("qty", 0))
+    doc = {
+        "id": str(uuid.uuid4()),
+        "item_id": item_id,
+        "item_name": item["name"],
+        "batch_no": body.get("batch_no") or f"B-{uuid.uuid4().hex[:6].upper()}",
+        "qty": qty,
+        "unit": item.get("unit", ""),
+        "expiry": body.get("expiry", ""),
+        "received_at": datetime.now(timezone.utc).isoformat(),
+        "cost_per_unit": float(body.get("cost_per_unit", item.get("cost_per_unit", 0))),
+    }
+    await db.batches.insert_one(doc)
+    # Increment total inventory stock
+    await db.inventory.update_one({"id": item_id}, {"$set": {"stock": float(item["stock"]) + qty, "last_updated": doc["received_at"]}})
+    doc.pop("_id", None)
+    return doc
+
+
+@api.get("/inventory/expiring")
+async def expiring_batches(days: int = 7, user: dict = Depends(current_user)):
+    cutoff = (datetime.now(timezone.utc) + timedelta(days=days)).date().isoformat()
+    batches = await db.batches.find({"expiry": {"$lte": cutoff, "$ne": ""}}, {"_id": 0}).sort("expiry", 1).to_list(200)
+    return batches
+
+
+# =========================================================
+# Production & Wastage
+# =========================================================
+@api.post("/production")
+async def log_production(body: dict, user: dict = Depends(current_user)):
+    """Log a production run against a recipe. Auto-consumes inventory."""
+    recipe_id = body.get("recipe_id")
+    yield_qty = float(body.get("yield_qty", 1))  # multiplier of the base recipe yield
+    recipe = await db.recipes.find_one({"id": recipe_id})
+    if not recipe:
+        raise HTTPException(404, "Recipe not found")
+
+    consumed = []
+    theoretical_cost = 0
+    for ing in recipe.get("ingredients", []):
+        need = float(ing.get("qty", 0)) * yield_qty
+        item = await db.inventory.find_one({"name": ing["name"]})
+        if item:
+            new_stock = max(0, float(item["stock"]) - need)
+            await db.inventory.update_one({"id": item["id"]}, {"$set": {"stock": new_stock, "last_updated": datetime.now(timezone.utc).isoformat()}})
+            theoretical_cost += need * float(item.get("cost_per_unit", 0))
+            consumed.append({"name": ing["name"], "qty": need, "unit": ing.get("unit", "")})
+
+    doc = {
+        "id": str(uuid.uuid4()),
+        "recipe_id": recipe_id,
+        "recipe_name": recipe["name"],
+        "yield_qty": yield_qty,
+        "theoretical_cost": round(theoretical_cost, 2),
+        "actual_cost": float(body.get("actual_cost", theoretical_cost)),
+        "variance": round(float(body.get("actual_cost", theoretical_cost)) - theoretical_cost, 2),
+        "consumed": consumed,
+        "produced_by": user["name"],
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    await db.production_runs.insert_one(doc)
+    doc.pop("_id", None)
+    return doc
+
+
+@api.get("/production")
+async def list_production(user: dict = Depends(current_user)):
+    return await db.production_runs.find({}, {"_id": 0}).sort("created_at", -1).to_list(200)
+
+
+@api.post("/wastage")
+async def log_wastage(body: dict, user: dict = Depends(current_user)):
+    item_name = body.get("item_name", "")
+    qty = float(body.get("qty", 0))
+    reason = body.get("reason", "spoilage")
+    item = await db.inventory.find_one({"name": item_name})
+    cost = 0
+    if item:
+        cost = qty * float(item.get("cost_per_unit", 0))
+        await db.inventory.update_one({"id": item["id"]}, {"$set": {"stock": max(0, float(item["stock"]) - qty)}})
+    doc = {
+        "id": str(uuid.uuid4()),
+        "item_name": item_name,
+        "qty": qty,
+        "unit": (item or {}).get("unit", ""),
+        "reason": reason,
+        "cost": round(cost, 2),
+        "logged_by": user["name"],
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    await db.wastage.insert_one(doc)
+    doc.pop("_id", None)
+    return doc
+
+
+@api.get("/wastage")
+async def list_wastage(user: dict = Depends(current_user)):
+    return await db.wastage.find({}, {"_id": 0}).sort("created_at", -1).to_list(500)
+
+
+@api.get("/variance/summary")
+async def variance_summary(user: dict = Depends(current_user)):
+    """Recipe variance summary: total theoretical vs actual cost."""
+    runs = await db.production_runs.find({}, {"_id": 0}).to_list(1000)
+    theoretical = sum(r["theoretical_cost"] for r in runs)
+    actual = sum(r["actual_cost"] for r in runs)
+    variance = round(actual - theoretical, 2)
+    variance_pct = round((variance / theoretical * 100) if theoretical else 0, 2)
+    wastage = await db.wastage.find({}, {"_id": 0}).to_list(1000)
+    wastage_cost = sum(w["cost"] for w in wastage)
+    return {
+        "runs": len(runs),
+        "theoretical_cost": round(theoretical, 2),
+        "actual_cost": round(actual, 2),
+        "variance": variance,
+        "variance_pct": variance_pct,
+        "wastage_events": len(wastage),
+        "wastage_cost": round(wastage_cost, 2),
+    }
+
+
+# =========================================================
+# Dead-Letter Queue for aggregator webhooks
+# =========================================================
+@api.get("/webhooks/dlq")
+async def list_dlq(user: dict = Depends(current_user)):
+    return await db.webhook_dlq.find({"resolved": False}, {"_id": 0}).sort("created_at", -1).to_list(200)
+
+
+@api.post("/webhooks/dlq/{dlq_id}/redrive")
+async def redrive_dlq(dlq_id: str, user: dict = Depends(current_user)):
+    dlq = await db.webhook_dlq.find_one({"id": dlq_id})
+    if not dlq:
+        raise HTTPException(404, "DLQ entry not found")
+    src = dlq["source"]
+    payload = dlq["payload"]
+    items = payload.get("items", [])
+    total = float(payload.get("total", payload.get("order_total", sum(i.get("qty", i.get("quantity", 1)) * i.get("price", 0) for i in items))))
+    external_id = payload.get("order_id", str(uuid.uuid4()))
+    customer = payload.get("customer") if isinstance(payload.get("customer"), dict) else {
+        "name": payload.get("customer_name", ""), "phone": payload.get("customer_phone", "")
+    }
+    norm_items = [
+        {"item_id": i.get("item_id", ""), "name": i.get("name", ""),
+         "qty": int(i.get("quantity", i.get("qty", 1))), "price": float(i.get("price", 0)),
+         "station": i.get("station", "main")}
+        for i in items
+    ]
+    order = await _create_aggregator_order(src, norm_items, total, external_id, customer)
+    await db.webhook_dlq.update_one({"id": dlq_id}, {"$set": {"resolved": True, "resolved_order_id": order["id"], "resolved_at": datetime.now(timezone.utc).isoformat()}, "$inc": {"retries": 1}})
+    return {"ok": True, "order": order}
+
+
+# =========================================================
+# AI Insights (Claude natural-language dashboard narrative)
+# =========================================================
+@api.get("/dashboard/insights")
+async def dashboard_insights(user: dict = Depends(current_user)):
+    from emergentintegrations.llm.chat import LlmChat, UserMessage
+
+    summary = await dashboard_summary(user)
+    variance = await variance_summary(user)
+    wastage = await db.wastage.find({}, {"_id": 0}).sort("created_at", -1).to_list(20)
+    inv = await db.inventory.find({}, {"_id": 0}).to_list(500)
+    low_stock = [i for i in inv if i["stock"] <= i["reorder_level"]]
+
+    ctx = {
+        "revenue_today": summary["revenue_today"],
+        "orders_today": summary["orders_today"],
+        "tasks_done_ratio": f"{summary['tasks_done']}/{summary['tasks_total']}",
+        "low_stock_items": [i["name"] for i in low_stock[:8]],
+        "food_cost_variance_pct": variance["variance_pct"],
+        "wastage_cost_last_period": variance["wastage_cost"],
+        "recent_wastage": [{"item": w["item_name"], "qty": w["qty"], "reason": w["reason"]} for w in wastage[:5]],
+        "trend": summary.get("trend", []),
+    }
+
+    system = (
+        "You are the operations analyst for a chain of Indian restaurants (FeastCloud). "
+        "Given metrics JSON, produce 3-4 crisp, actionable insights for the owner. "
+        "Rules: Use short paragraphs. Rupees not $. Mention specific item names, numbers, and % where possible. "
+        "Explain WHY, not just WHAT. Suggest ONE next action. Do not hedge. No emojis. "
+        "Return plain markdown text only, no JSON."
+    )
+
+    chat = LlmChat(
+        api_key=EMERGENT_LLM_KEY,
+        session_id=f"insights-{user['id']}",
+        system_message=system,
+    ).with_model("anthropic", "claude-sonnet-4-6")
+
+    prompt = f"Restaurant metrics:\n```json\n{json.dumps(ctx, indent=2)}\n```\n\nGenerate the daily brief for the owner."
+
+    result = ""
+    try:
+        async for ev in chat.stream_message(UserMessage(text=prompt)):
+            content = getattr(ev, "content", None)
+            if content:
+                result += content
+    except Exception as e:
+        logger.error(f"Insights LLM error: {e}")
+        result = "Unable to generate insights right now. Please retry."
+
+    return {"insights": result.strip(), "context": ctx}
 
 
 app.include_router(api)
