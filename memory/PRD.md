@@ -64,3 +64,14 @@ Owner · Manager · Head Chef · Cashier · Cleaner · Helper · Storekeeper (ea
 - Franchise controls + advanced approvals
 - Offline-first sync
 - Owner insights via LLM narratives ("Your food cost is up 3% because...")
+
+## v1.2 additions (2026-02-07)
+- ✅ **Onboarding wizard** — 4-step: outlet name → menu CSV import (with sample download) → staff invite → done. Owner/manager can self-serve. Route: `/onboarding`
+- ✅ **Object storage (Emergent)** — `POST /api/uploads` for camera photos. Token-guarded serve at `/api/files/{id}?auth=TOKEN`. Task photo attach via `PATCH /api/tasks/{id}/photo`. Camera capture wired into Task Feed cards.
+- ✅ **Aggregator webhooks** — `POST /api/webhooks/swiggy` and `/webhooks/zomato` (public, HMAC-ready). Auto-create orders visible in KDS with source badge. Settings page toggle to mark outlet online/offline per aggregator.
+- ✅ **WhatsApp vendor acceptance** — `GET /api/purchase-orders/{id}/whatsapp-link` returns pre-populated `wa.me` link with PO details + one-tap `/vendor/accept/{id}?token=...` accept URL. Vendor lands on branded acceptance page. **No API keys required** — proven Indian SMB pattern.
+- ✅ **KDS station routing** — station tabs (all/tandoor/hot/griddle/cold/beverage) filter tickets. Source badge on aggregator tickets.
+- ✅ **POS enhancements** — Print KOT button opens print-formatted HTML in new window with station-grouped items.
+- ✅ Settings page with webhook URLs shown for aggregator account manager handoff.
+
+Test evidence: `/app/test_reports/iteration_3.json` — 17/17 backend pass, all frontend flows verified.
