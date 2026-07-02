@@ -17,6 +17,7 @@ export default function POS() {
   const [cat, setCat] = useState("all");
   const [loading, setLoading] = useState(false);
   const [payOrder, setPayOrder] = useState(null);
+  const [orderType, setOrderType] = useState("dine_in"); // dine_in | takeaway | delivery
   const [pay, setPay] = useState({ discount_pct: 0, gst_rate: 5, method: "cash", customer_name: "", customer_phone: "" });
 
   useEffect(() => { api.get("/menu").then((r) => setMenu(r.data)); }, []);
@@ -41,7 +42,7 @@ export default function POS() {
     if (cart.length === 0) return;
     setLoading(true);
     try {
-      const { data } = await api.post("/orders", { table, items: cart });
+      const { data } = await api.post("/orders", { table: orderType === "dine_in" ? table : `${orderType.toUpperCase()}-${table}`, items: cart });
       toast.success(`${t("ticket")} #${data.ticket_no} → ${t("kds")}`);
       setCart([]);
       setPayOrder(data); // open pay dialog
@@ -79,14 +80,30 @@ export default function POS() {
       <div className="lg:col-span-3 space-y-4">
         <div className="flex items-center justify-between flex-wrap gap-3">
           <h1 className="text-3xl font-bold tracking-tight">{t("pos")}</h1>
-          <div className="flex items-center gap-2">
-            <span className="text-xs uppercase text-muted-foreground">{t("table")}</span>
-            <Input
-              data-testid="pos-table"
-              value={table}
-              onChange={(e) => setTable(e.target.value)}
-              className="w-24 mono font-semibold text-center"
-            />
+          <div className="flex items-center gap-3 flex-wrap">
+            <div className="flex bg-muted rounded-lg p-0.5" data-testid="pos-order-type">
+              {[
+                { k: "dine_in", label: "Dine-in" },
+                { k: "takeaway", label: "Takeaway" },
+                { k: "delivery", label: "Delivery" },
+              ].map((m) => (
+                <button
+                  key={m.k}
+                  data-testid={`order-type-${m.k}`}
+                  onClick={() => setOrderType(m.k)}
+                  className={`px-3 py-1.5 text-xs font-semibold rounded-md tactile ${orderType === m.k ? "bg-primary text-primary-foreground" : "text-muted-foreground"}`}
+                >{m.label}</button>
+              ))}
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="text-xs uppercase text-muted-foreground">{orderType === "dine_in" ? t("table") : orderType === "takeaway" ? "Ref" : "Rider"}</span>
+              <Input
+                data-testid="pos-table"
+                value={table}
+                onChange={(e) => setTable(e.target.value)}
+                className="w-24 mono font-semibold text-center"
+              />
+            </div>
           </div>
         </div>
 

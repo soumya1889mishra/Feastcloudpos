@@ -1,0 +1,55 @@
+{
+  "summary": "Iteration 5 (voice routing, task SLA, menu CRUD + add-ons, tables/dine-in, role permissions, order type prefixes) fully validated. Backend: 19/19 pytest passed on public URL. Frontend: all six new/updated screens verified via Playwright — Menu Admin (create with modifier group + option, edit, toggle available), Tables (T-1..T-8 auto-seeded, add-table works), Settings role-permissions matrix save, Task Feed shows '98M OVERDUE' badge + Overdue stat card, POS order-type toggle switches labels ('Ref' in Takeaway, 'Rider' in Delivery), Dashboard regression clean (Revenue Rs 11,330, 26 orders, 9/24 tasks visible).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "/api/voice/execute (task_complete)", "issue": "Matching uses `title.lower().split()[0] in summary.lower()` — first-word substring. Fragile (e.g. task 'GRN for tomato' has first word 'grn' which appears in almost any GRN summary; task 'Approve overtime' matches any transcript containing 'approve'). No confidence score, no user confirmation. Return the first pending task whose first word is a substring of transcript can wrongly close tasks."},
+      {"endpoint": "/api/voice/execute (86_item)", "issue": "Uses update_one — if two menu items share the same name (multi-tenant edge or duplicated within tenant), only one gets 86'd. Consider update_many + return count."},
+      {"endpoint": "/api/voice/execute (stock_count/86_item)", "issue": "When item is not found in inventory/menu, endpoint falls through to _create_note_task without any indication that voice intent failed. Consider returning routed_to='not_found' or a warning field."},
+      {"endpoint": "/api/tables (GET)", "issue": "open_order is attached by joining on t.label == order.table. Since /orders now accepts 'TAKEAWAY-...' / 'DELIVERY-...' as table values, those orders will never join to a real table (correct), but if a cashier types 'T-1' as label for a takeaway ref by mistake, it will incorrectly show as an open table order. Consider filtering orders where table starts with TAKEAWAY-/DELIVERY- from this join to be defensive."},
+      {"endpoint": "/api/tables (POST)", "issue": "No uniqueness check on label — you can create two 'T-1' rows and open_order attach becomes ambiguous."},
+      {"endpoint": "/api/settings/role-permissions", "issue": "PATCH accepts arbitrary module names — no whitelist against known modules. A typo silently persists."},
+      {"endpoint": "/api/orders", "issue": "Ticket_no uses count_documents(Q(user)) + 1 — race condition under concurrent orders (same issue previously called out for aggregator orders). Two simultaneous POSTs can get the same ticket_no."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Role permissions → Layout nav", "issue": "Settings save API succeeds but Layout.jsx uses static NAV_BY_ROLE and does not read the saved permissions. Owner-configured role gating has no runtime effect. The review request already flagged this as 'future work' — confirming it is not wired up.", "affected_selectors": ["role-perms-card", "save-perms-btn"]}
+    ],
+    "design_issues": [
+      {"screen": "Menu Admin dialog", "issues": ["DialogContent missing aria-describedby — a11y warning in console.", "Station uses native <select>, inconsistent with shadcn Select used elsewhere."]},
+      {"screen": "Menu Admin add-on options", "issues": ["Option rows have no delete button — cannot remove a wrongly added Option/Group; only way to reset is to close dialog without saving."]},
+      {"screen": "Tables page", "issues": ["Legend for state colours (free / seated / ready) not shown; users have to infer from colour."]}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration5.py",
+    "/app/test_reports/pytest/iteration5_results.xml"
+  ],
+  "action_items": [
+    "HIGH: Wire Layout.jsx nav to actually consume /settings/role-permissions instead of static NAV_BY_ROLE — currently the owner-configured matrix is cosmetic (Save works, effect doesn't apply).",
+    "MEDIUM: Harden voice/execute task_complete matching (use fuzzy/keyword score + confirmation) — current first-word-in-summary logic can silently close the wrong task.",
+    "MEDIUM: Return a graceful 'not_found' outcome from voice/execute when item name is unknown (currently falls through to note-task with no signal).",
+    "LOW: Add delete-option/group buttons in MenuAdmin dialog. Replace native <select> with shadcn Select. Add aria-describedby to DialogContent.",
+    "LOW: Enforce unique table label per tenant in POST /tables; whitelist known modules in PATCH /settings/role-permissions.",
+    "LOW (recurring): server.py is 1951 lines — split into routers. Same tech-debt as iterations 2/3/4."
+  ],
+  "critical_code_review_comments": [
+    "server.py grew from 1659 → 1951 lines (+292) this iteration. Splitting into routers/{menu,tables,voice,role_perms}.py is now overdue for the 4th iteration in a row.",
+    "voice/execute has 6 branches with duplicated inventory-lookup + update code. Extract a helper `_apply_stock_delta(user, item, delta)`.",
+    "DEFAULT_ROLE_MODULES lives inline in server.py — move to a config module and reference from Layout.jsx as source of truth for both backend gate and frontend nav.",
+    "Order create table field is now overloaded (dine-in label OR TAKEAWAY-x OR DELIVERY-x). Consider adding an explicit `order_type` column so KDS/reports can filter cleanly instead of string-prefix parsing.",
+    "Ticket number generation via count_documents remains a race condition (flagged in iter 4 too) — use $inc on a counter document."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration5.py"
+  ],
+  "success_rate": {"backend": "100% (19/19)", "frontend": "100% (all 6 new flows + regression pass)"},
+  "test_credentials": "See /app/memory/test_credentials.md — password 'demo1234'.",
+  "seed_data_creation": "Backend tests created TEST_MENU_ItemA/B, TEST_86_<uuid> menu items; several TEST_SLA / TESTVX<uuid> tasks; TAKEAWAY-TEST-1 and DELIVERY-RIDER-42 orders; a TEST-T-<ts> table. Frontend test additionally created TEST_UI_ItemZ menu item and a TEST-T-<ts> table.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "New iteration 5 data-testids: menu-admin-page, add-menu-btn, menu-row-*, edit-*, avail-*, menu-name, menu-name-hi, menu-price, menu-station, menu-cat, menu-veg, add-mod-group, mod-group-*, menu-save, tables-page, table-{label}, add-table-btn, table-label, table-seats, pos-order-type, order-type-{dine_in|takeaway|delivery}, role-perms-card, save-perms-btn, perm-{role}-{module}. Order.table field now accepts 'TAKEAWAY-*' / 'DELIVERY-*' — do NOT assert it's a dine-in table code. Menu 86_item and voice/execute updates rely on unique menu names — collisions from previous iterations may cause update_one to touch a stale document; use unique names in tests. Voice task_complete uses fragile first-word-substring matching. AlertOctagon icon (lucide-react) is used in TaskFeed for overdue badge, class name is 'lucide-alert-octagon' (with dash) — my initial svg selector missed it because of casing, but the '<N>M OVERDUE' pill text is a reliable indicator. Ticket_no still race-prone. server.py is now 1951 lines.",
+  "rca of the issue": "N/A — no functional bugs blocking user flows. Test-authoring issues found and fixed during writing: (1) OrderCreate requires item_id on each item — earlier draft omitted it and got 422. (2) 86_item and task_complete tests must use unique names/markers because voice/execute uses update_one/first-match semantics — reusing static strings from a prior test-run matched stale documents and left the fresh item unchanged."
+}

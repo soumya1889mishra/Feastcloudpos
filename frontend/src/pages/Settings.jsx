@@ -2,14 +2,22 @@ import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { Card } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
-import { Settings as SettingsIcon, Radio, ExternalLink } from "lucide-react";
+import { Settings as SettingsIcon, Radio, ExternalLink, Shield, Save } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
+
+const ALL_MODULES = ["dashboard", "task_feed", "pos", "kds", "tables", "menu_admin", "inventory", "production", "procurement", "crm", "recipes", "attendance", "payroll", "organization", "settings"];
+const ROLES = ["manager", "chef", "cashier", "cleaner", "helper", "storekeeper"];
 
 export default function Settings() {
   const [agg, setAgg] = useState({ swiggy_online: true, zomato_online: true });
+  const [perms, setPerms] = useState(null);
   const backend = process.env.REACT_APP_BACKEND_URL;
 
-  useEffect(() => { api.get("/settings/aggregator").then((r) => setAgg(r.data)); }, []);
+  useEffect(() => {
+    api.get("/settings/aggregator").then((r) => setAgg(r.data));
+    api.get("/settings/role-permissions").then((r) => setPerms(r.data.modules));
+  }, []);
 
   const toggle = async (key) => {
     const next = { ...agg, [key]: !agg[key] };
@@ -20,11 +28,24 @@ export default function Settings() {
     } catch { toast.error("Failed"); setAgg(agg); }
   };
 
+  const toggleModule = (role, mod) => {
+    const cur = perms[role] || [];
+    const next = cur.includes(mod) ? cur.filter((m) => m !== mod) : [...cur, mod];
+    setPerms({ ...perms, [role]: next });
+  };
+
+  const savePerms = async () => {
+    try {
+      await api.patch("/settings/role-permissions", { modules: perms });
+      toast.success("Role permissions saved");
+    } catch { toast.error("Failed"); }
+  };
+
   return (
-    <div className="space-y-6 max-w-3xl" data-testid="settings-page">
+    <div className="space-y-6 max-w-4xl" data-testid="settings-page">
       <div>
         <h1 className="text-3xl font-bold tracking-tight flex items-center gap-2"><SettingsIcon className="h-6 w-6" /> Settings</h1>
-        <p className="text-muted-foreground text-sm">Aggregator connectivity, webhook endpoints</p>
+        <p className="text-muted-foreground text-sm">Aggregator connectivity, role access, webhook endpoints</p>
       </div>
 
       <Card className="p-6">
@@ -49,6 +70,44 @@ export default function Settings() {
         ))}
       </Card>
 
+      {perms && (
+        <Card className="p-6" data-testid="role-perms-card">
+          <div className="flex items-center justify-between mb-3">
+            <div className="flex items-center gap-2"><Shield className="h-4 w-4 text-primary" /> <span className="text-sm font-semibold">Role access</span></div>
+            <Button size="sm" onClick={savePerms} data-testid="save-perms-btn"><Save className="h-3.5 w-3.5" /> Save</Button>
+          </div>
+          <div className="text-xs text-muted-foreground mb-3">Owner controls which modules each role can see. Owner always has access to everything.</div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="text-muted-foreground uppercase text-[10px]">
+                  <th className="text-left px-2 py-2 sticky left-0 bg-card">Module</th>
+                  {ROLES.map((r) => <th key={r} className="text-center px-2 py-2 capitalize">{r}</th>)}
+                </tr>
+              </thead>
+              <tbody>
+                {ALL_MODULES.map((mod) => (
+                  <tr key={mod} className="border-t border-border">
+                    <td className="px-2 py-2 font-medium capitalize sticky left-0 bg-card">{mod.replace("_", " ")}</td>
+                    {ROLES.map((r) => (
+                      <td key={r} className="text-center px-2 py-2">
+                        <input
+                          type="checkbox"
+                          checked={(perms[r] || []).includes(mod)}
+                          onChange={() => toggleModule(r, mod)}
+                          data-testid={`perm-${r}-${mod}`}
+                          className="h-4 w-4 accent-primary cursor-pointer"
+                        />
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      )}
+
       <Card className="p-6">
         <div className="text-sm font-semibold mb-3">Webhook endpoints</div>
         <div className="text-xs text-muted-foreground mb-3">Share these with your aggregator account manager for order push</div>
@@ -61,9 +120,6 @@ export default function Settings() {
             <div><span className="text-red-600 font-bold">POST</span> {backend}/api/webhooks/zomato</div>
             <a href={`${backend}/api/webhooks/zomato`} target="_blank" rel="noreferrer"><ExternalLink className="h-3.5 w-3.5" /></a>
           </div>
-        </div>
-        <div className="text-[10px] text-muted-foreground mt-2">
-          Configure HMAC secrets in backend .env (<span className="font-mono">SWIGGY_WEBHOOK_SECRET</span>, <span className="font-mono">ZOMATO_WEBHOOK_SECRET</span>) and update signature validation in the webhook handlers for production.
         </div>
       </Card>
     </div>

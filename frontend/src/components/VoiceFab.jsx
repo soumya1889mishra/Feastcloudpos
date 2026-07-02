@@ -55,10 +55,18 @@ export default function VoiceFab({ onAction }) {
 
   const saveAsTask = async () => {
     if (!result) return;
-    const title = result.action?.summary || result.transcript;
     try {
-      await api.post("/tasks", { title, priority: "medium" });
-      toast.success("Saved to task feed");
+      const { data } = await api.post("/voice/execute", { action: result.action, transcript: result.transcript });
+      const routed = data.routed_to;
+      const messages = {
+        wastage: "Logged as wastage ✓",
+        grn: "Logged as GRN + inventory updated ✓",
+        inventory: "Stock updated ✓",
+        menu: "Item marked 86 (unavailable) ✓",
+        task_complete: "Existing task marked done ✓",
+        task: "Saved to task feed ✓",
+      };
+      toast.success(messages[routed] || `Routed to ${routed}`);
       if (onAction) onAction(result);
       setState("idle");
       setResult(null);
@@ -128,7 +136,7 @@ export default function VoiceFab({ onAction }) {
               )}
             </div>
             <Button data-testid="voice-save-task-btn" onClick={saveAsTask} className="w-full">
-              {t("save")}
+              Route to {result.action?.action_type || "task"} →
             </Button>
           </div>
         </div>

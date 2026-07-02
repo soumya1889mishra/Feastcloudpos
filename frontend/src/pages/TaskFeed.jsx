@@ -3,7 +3,7 @@ import { api, getUser } from "@/lib/api";
 import { useI18n, loc } from "@/lib/i18n";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Check, Circle, Loader2, Zap, Camera } from "lucide-react";
+import { Check, Circle, Loader2, Zap, Camera, Clock, AlertOctagon } from "lucide-react";
 import { toast } from "sonner";
 
 const PRIORITY_STYLES = {
@@ -55,6 +55,17 @@ export default function TaskFeed() {
   const open = tasks.filter((t) => t.status !== "done");
   const done = tasks.filter((t) => t.status === "done");
 
+  const slaBadge = (task) => {
+    if (!task.due_at) return null;
+    const mins = Math.floor((new Date(task.due_at).getTime() - Date.now()) / 60000);
+    if (mins < 0) return { label: `${Math.abs(mins)}m overdue`, tone: "bg-destructive text-white", icon: AlertOctagon };
+    if (mins < 15) return { label: `${mins}m left`, tone: "bg-primary/10 text-primary", icon: Clock };
+    if (mins < 60) return { label: `${mins}m`, tone: "bg-accent/20 text-amber-800", icon: Clock };
+    return { label: `${Math.floor(mins / 60)}h${mins % 60 ? " " + (mins % 60) + "m" : ""}`, tone: "bg-muted text-muted-foreground", icon: Clock };
+  };
+
+  const overdueCount = open.filter((t) => t.due_at && new Date(t.due_at).getTime() < Date.now()).length;
+
   return (
     <div className="space-y-6" data-testid="task-feed-page">
       <div>
@@ -63,10 +74,11 @@ export default function TaskFeed() {
         <p className="text-muted-foreground text-sm mt-1">{t("good_shift")}</p>
       </div>
 
-      <div className="grid grid-cols-3 gap-3">
+      <div className="grid grid-cols-4 gap-3">
         {[
           { label: t("open_tasks"), val: open.length, tone: "text-primary" },
           { label: t("in_progress"), val: tasks.filter((t) => t.status === "in_progress").length, tone: "text-accent" },
+          { label: "Overdue", val: overdueCount, tone: overdueCount > 0 ? "text-destructive" : "text-muted-foreground" },
           { label: t("done"), val: done.length, tone: "text-emerald-600" },
         ].map((s, i) => (
           <Card key={i} className="p-4">
@@ -102,6 +114,16 @@ export default function TaskFeed() {
                   {task.status === "in_progress" && (
                     <span className="text-[10px] uppercase font-medium text-accent-foreground bg-accent px-2 py-0.5 rounded-full">{t("in_progress")}</span>
                   )}
+                  {(() => {
+                    const b = slaBadge(task);
+                    if (!b) return null;
+                    const Icon = b.icon;
+                    return (
+                      <span className={`inline-flex items-center gap-1 text-[10px] uppercase font-medium px-2 py-0.5 rounded-full ${b.tone}`}>
+                        <Icon className="h-2.5 w-2.5" /> {b.label}
+                      </span>
+                    );
+                  })()}
                 </div>
                 <div className="font-medium text-base leading-snug">
                   {loc(task, "title", lang)}

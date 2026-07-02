@@ -22,6 +22,8 @@ import VendorAccept from "@/pages/VendorAccept";
 import Production from "@/pages/Production";
 import Organization from "@/pages/Organization";
 import Signup from "@/pages/Signup";
+import MenuAdmin from "@/pages/MenuAdmin";
+import Tables from "@/pages/Tables";
 import Layout from "@/components/Layout";
 
 function Private({ children, dark }) {
@@ -63,6 +65,8 @@ export default function App() {
           <Route path="/settings" element={<Private><Settings /></Private>} />
           <Route path="/production" element={<Private><Production /></Private>} />
           <Route path="/organization" element={<Private><Organization /></Private>} />
+          <Route path="/menu-admin" element={<Private><MenuAdmin /></Private>} />
+          <Route path="/tables" element={<Private><Tables /></Private>} />
           <Route path="/vendor/accept/:poId" element={<VendorAccept />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

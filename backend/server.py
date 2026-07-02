@@ -233,19 +233,19 @@ SEED_USERS = [
 ]
 
 SEED_TASKS = [
-    {"title": "Open wash area & check sanitizer", "title_hi": "वॉश एरिया खोलें और सैनिटाइज़र जांचें", "title_ta": "கழுவும் பகுதியைத் திற", "role": "cleaner", "priority": "high"},
-    {"title": "Mop dining floor before 11:00", "title_hi": "11:00 से पहले डाइनिंग फ्लोर पोंछें", "role": "cleaner", "priority": "medium"},
-    {"title": "Prep 12 kg onions for lunch service", "title_hi": "लंच सर्विस के लिए 12 किलो प्याज तैयार करें", "role": "helper", "priority": "high", "station": "prep"},
-    {"title": "Collect 2 crates milk from cold store", "title_hi": "कोल्ड स्टोर से 2 क्रेट दूध लें", "role": "helper", "priority": "medium"},
-    {"title": "Approve batch yield variance - Biryani", "title_hi": "बिरयानी बैच यील्ड विचरण स्वीकृत करें", "role": "chef", "priority": "high", "station": "hot"},
-    {"title": "Update tomorrow's specials board", "role": "chef", "priority": "low"},
-    {"title": "86 Paneer Tikka at counter", "title_hi": "काउंटर पर पनीर टिक्का 86", "role": "cashier", "priority": "high"},
-    {"title": "Reconcile morning cash drawer", "role": "cashier", "priority": "medium"},
-    {"title": "Confirm milk low-stock count", "title_hi": "दूध लो-स्टॉक काउंट पुष्टि करें", "role": "storekeeper", "priority": "high"},
-    {"title": "GRN for tomato delivery (18 kg)", "role": "storekeeper", "priority": "medium"},
-    {"title": "Review outlet P&L (weekly)", "role": "manager", "priority": "medium"},
-    {"title": "Approve overtime for 3 staff", "role": "manager", "priority": "high"},
-    {"title": "Check dashboard - food cost this week", "role": "owner", "priority": "low"},
+    {"title": "Open wash area & check sanitizer", "title_hi": "वॉश एरिया खोलें और सैनिटाइज़र जांचें", "title_ta": "கழுவும் பகுதியைத் திற", "role": "cleaner", "priority": "high", "sla_mins": 30},
+    {"title": "Mop dining floor before 11:00", "title_hi": "11:00 से पहले डाइनिंग फ्लोर पोंछें", "role": "cleaner", "priority": "medium", "sla_mins": 60},
+    {"title": "Prep 12 kg onions for lunch service", "title_hi": "लंच सर्विस के लिए 12 किलो प्याज तैयार करें", "role": "helper", "priority": "high", "station": "prep", "sla_mins": 90},
+    {"title": "Collect 2 crates milk from cold store", "title_hi": "कोल्ड स्टोर से 2 क्रेट दूध लें", "role": "helper", "priority": "medium", "sla_mins": 45},
+    {"title": "Approve batch yield variance - Biryani", "title_hi": "बिरयानी बैच यील्ड विचरण स्वीकृत करें", "role": "chef", "priority": "high", "station": "hot", "sla_mins": 15},
+    {"title": "Update tomorrow's specials board", "role": "chef", "priority": "low", "sla_mins": 240},
+    {"title": "86 Paneer Tikka at counter", "title_hi": "काउंटर पर पनीर टिक्का 86", "role": "cashier", "priority": "high", "sla_mins": 10},
+    {"title": "Reconcile morning cash drawer", "role": "cashier", "priority": "medium", "sla_mins": 30},
+    {"title": "Confirm milk low-stock count", "title_hi": "दूध लो-स्टॉक काउंट पुष्टि करें", "role": "storekeeper", "priority": "high", "sla_mins": 20},
+    {"title": "GRN for tomato delivery (18 kg)", "role": "storekeeper", "priority": "medium", "sla_mins": 60},
+    {"title": "Review outlet P&L (weekly)", "role": "manager", "priority": "medium", "sla_mins": 120},
+    {"title": "Approve overtime for 3 staff", "role": "manager", "priority": "high", "sla_mins": 30},
+    {"title": "Check dashboard - food cost this week", "role": "owner", "priority": "low", "sla_mins": 180},
 ]
 
 SEED_MENU = [
@@ -323,9 +323,10 @@ async def seed_db():
         logger.info("Seeded users")
 
     if await db.tasks.count_documents({}) == 0:
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(timezone.utc)
         for t in SEED_TASKS:
-            await db.tasks.insert_one({**t, "id": str(uuid.uuid4()), "status": "pending", "created_at": now, "org_id": DEMO_ORG_ID})
+            due = (now + timedelta(minutes=t.get("sla_mins", 60))).isoformat()
+            await db.tasks.insert_one({**t, "id": str(uuid.uuid4()), "status": "pending", "created_at": now.isoformat(), "due_at": due, "org_id": DEMO_ORG_ID})
         logger.info("Seeded tasks")
 
     if await db.menu.count_documents({}) == 0:
@@ -471,6 +472,8 @@ async def list_tasks(user: dict = Depends(current_user)):
 
 @api.post("/tasks")
 async def create_task(body: dict, user: dict = Depends(current_user)):
+    sla = int(body.get("sla_mins") or 60)
+    now = datetime.now(timezone.utc)
     task = D(user, {
         "id": str(uuid.uuid4()),
         "title": body.get("title", "Untitled"),
@@ -480,7 +483,9 @@ async def create_task(body: dict, user: dict = Depends(current_user)):
         "station": body.get("station"),
         "note": body.get("note"),
         "voice_note": body.get("voice_note"),
-        "created_at": datetime.now(timezone.utc).isoformat(),
+        "sla_mins": sla,
+        "due_at": (now + timedelta(minutes=sla)).isoformat(),
+        "created_at": now.isoformat(),
     })
     await db.tasks.insert_one(task)
     task.pop("_id", None)
@@ -1450,13 +1455,192 @@ async def kot_html(order_id: str, auth: Optional[str] = Query(None)):
 async def delete_menu_item(item_id: str, user: dict = Depends(current_user)):
     if user["role"] not in ["owner", "manager"]:
         raise HTTPException(403, "Owner or manager only")
-    await db.menu.delete_one({"id": item_id})
+    await db.menu.delete_one(Q(user, {"id": item_id}))
     return {"ok": True}
 
 
-# =========================================================
-# Multi-outlet governance (Company → Brand → Outlet)
-# =========================================================
+# ---------------- Menu Management (CRUD + add-ons) ----------------
+@api.post("/menu")
+async def create_menu_item(body: dict, user: dict = Depends(current_user)):
+    if user["role"] not in ["owner", "manager"]:
+        raise HTTPException(403, "Owner/manager only")
+    doc = D(user, {
+        "id": str(uuid.uuid4()),
+        "name": body.get("name", "New item").strip(),
+        "name_hi": body.get("name_hi") or None,
+        "category": body.get("category", "Uncategorized"),
+        "price": float(body.get("price", 0)),
+        "station": body.get("station", "main"),
+        "veg": bool(body.get("veg", True)),
+        "available": True,
+        "modifiers": body.get("modifiers", []),
+    })
+    await db.menu.insert_one(doc)
+    doc.pop("_id", None)
+    return doc
+
+
+@api.put("/menu/{item_id}")
+async def edit_menu_item(item_id: str, body: dict, user: dict = Depends(current_user)):
+    if user["role"] not in ["owner", "manager"]:
+        raise HTTPException(403, "Owner/manager only")
+    update = {k: v for k, v in body.items() if k in [
+        "name", "name_hi", "name_ta", "category", "price", "station", "veg", "available", "modifiers"
+    ]}
+    if "price" in update:
+        update["price"] = float(update["price"])
+    await db.menu.update_one(Q(user, {"id": item_id}), {"$set": update})
+    return await db.menu.find_one(Q(user, {"id": item_id}), {"_id": 0})
+
+
+# ---------------- Tables (dine-in) ----------------
+@api.get("/tables")
+async def list_tables(user: dict = Depends(current_user)):
+    tables = await db.tables.find(Q(user), {"_id": 0}).sort("label", 1).to_list(200)
+    if not tables:
+        for label, seats in [("T-1", 4), ("T-2", 4), ("T-3", 2), ("T-4", 6), ("T-5", 4), ("T-6", 2), ("T-7", 8), ("T-8", 4)]:
+            await db.tables.insert_one(D(user, {"id": str(uuid.uuid4()), "label": label, "seats": seats}))
+        tables = await db.tables.find(Q(user), {"_id": 0}).sort("label", 1).to_list(200)
+    open_orders = await db.orders.find(Q(user, {"status": {"$in": ["new", "preparing", "ready", "served"]}}), {"_id": 0}).to_list(500)
+    by_table = {o["table"]: o for o in open_orders}
+    for t in tables:
+        t["open_order"] = by_table.get(t["label"])
+    return tables
+
+
+@api.post("/tables")
+async def add_table(body: dict, user: dict = Depends(current_user)):
+    if user["role"] not in ["owner", "manager"]:
+        raise HTTPException(403, "Owner/manager only")
+    doc = D(user, {
+        "id": str(uuid.uuid4()),
+        "label": body.get("label", f"T-{await db.tables.count_documents(Q(user)) + 1}"),
+        "seats": int(body.get("seats", 4)),
+    })
+    await db.tables.insert_one(doc)
+    doc.pop("_id", None)
+    return doc
+
+
+# ---------------- Role Permissions ----------------
+DEFAULT_ROLE_MODULES = {
+    "owner":       ["dashboard", "task_feed", "pos", "kds", "inventory", "production", "procurement", "crm", "recipes", "attendance", "payroll", "organization", "settings", "menu_admin", "tables"],
+    "manager":     ["dashboard", "task_feed", "pos", "kds", "inventory", "production", "procurement", "crm", "attendance", "payroll", "settings", "menu_admin", "tables"],
+    "chef":        ["task_feed", "kds", "recipes", "inventory", "production"],
+    "cashier":     ["task_feed", "pos", "kds", "crm", "tables"],
+    "cleaner":     ["task_feed", "attendance"],
+    "helper":      ["task_feed", "inventory", "attendance"],
+    "storekeeper": ["task_feed", "inventory", "procurement", "attendance"],
+}
+
+
+@api.get("/settings/role-permissions")
+async def get_role_perms(user: dict = Depends(current_user)):
+    rec = await db.settings.find_one({"key": "role_permissions", "org_id": user["org_id"]}, {"_id": 0})
+    if not rec:
+        rec = {"key": "role_permissions", "org_id": user["org_id"], "modules": DEFAULT_ROLE_MODULES}
+    return rec
+
+
+@api.patch("/settings/role-permissions")
+async def update_role_perms(body: dict, user: dict = Depends(current_user)):
+    if user["role"] != "owner":
+        raise HTTPException(403, "Owner only")
+    modules = body.get("modules", DEFAULT_ROLE_MODULES)
+    await db.settings.update_one(
+        {"key": "role_permissions", "org_id": user["org_id"]},
+        {"$set": {"key": "role_permissions", "org_id": user["org_id"], "modules": modules}},
+        upsert=True,
+    )
+    return {"ok": True, "modules": modules}
+
+
+# ---------------- Voice AI: route parsed action ----------------
+async def _create_note_task(user: dict, summary: str):
+    now = datetime.now(timezone.utc)
+    doc = D(user, {
+        "id": str(uuid.uuid4()),
+        "title": summary or "Voice note",
+        "role": user["role"],
+        "priority": "medium",
+        "status": "pending",
+        "sla_mins": 60,
+        "due_at": (now + timedelta(minutes=60)).isoformat(),
+        "created_at": now.isoformat(),
+    })
+    await db.tasks.insert_one(doc)
+    doc.pop("_id", None)
+    return doc
+
+
+@api.post("/voice/execute")
+async def voice_execute(body: dict, user: dict = Depends(current_user)):
+    """Route a parsed voice action to the correct operational module."""
+    action = body.get("action") or {}
+    action_type = action.get("action_type", "note")
+    summary = action.get("summary") or body.get("transcript", "")
+    item = action.get("item")
+    qty = action.get("quantity")
+    unit = action.get("unit")
+
+    if action_type == "wastage" and item and qty is not None:
+        inv = await db.inventory.find_one(Q(user, {"name": item}))
+        cost = float(qty) * float((inv or {}).get("cost_per_unit", 0))
+        if inv:
+            await db.inventory.update_one(Q(user, {"id": inv["id"]}), {"$set": {"stock": max(0, float(inv["stock"]) - float(qty))}})
+        doc = D(user, {
+            "id": str(uuid.uuid4()), "item_name": item, "qty": float(qty),
+            "unit": unit or (inv or {}).get("unit", ""),
+            "reason": action.get("reason") or "voice", "cost": round(cost, 2),
+            "logged_by": user["name"], "created_at": datetime.now(timezone.utc).isoformat(),
+        })
+        await db.wastage.insert_one(doc)
+        doc.pop("_id", None)
+        return {"routed_to": "wastage", "record": doc}
+
+    if action_type == "grn" and item and qty is not None:
+        inv = await db.inventory.find_one(Q(user, {"name": item}))
+        if inv:
+            await db.inventory.update_one(Q(user, {"id": inv["id"]}),
+                {"$set": {"stock": float(inv["stock"]) + float(qty),
+                          "last_updated": datetime.now(timezone.utc).isoformat()}})
+        grn = D(user, {
+            "id": str(uuid.uuid4()),
+            "grn_no": f"GRN-VOICE-{uuid.uuid4().hex[:6].upper()}",
+            "po_id": None, "po_no": "VOICE",
+            "vendor_name": "Voice entry",
+            "items": [{"name": item, "qty": float(qty), "unit": unit or ""}],
+            "received_by": user["name"],
+            "received_at": datetime.now(timezone.utc).isoformat(),
+        })
+        await db.grns.insert_one(grn)
+        grn.pop("_id", None)
+        return {"routed_to": "grn", "record": grn}
+
+    if action_type == "stock_count" and item and qty is not None:
+        inv = await db.inventory.find_one(Q(user, {"name": item}))
+        if inv:
+            await db.inventory.update_one(Q(user, {"id": inv["id"]}),
+                {"$set": {"stock": float(qty), "last_updated": datetime.now(timezone.utc).isoformat()}})
+            return {"routed_to": "inventory", "record": {"item": item, "new_stock": float(qty)}}
+
+    if action_type == "86_item" and item:
+        res = await db.menu.update_one(Q(user, {"name": item}), {"$set": {"available": False}})
+        if res.matched_count:
+            return {"routed_to": "menu", "record": {"item": item, "available": False}}
+
+    if action_type == "task_complete":
+        pending = await db.tasks.find(Q(user, {"status": {"$ne": "done"}}), {"_id": 0}).to_list(200)
+        for t in pending:
+            if t["title"].lower().split()[0] in (summary or "").lower():
+                await db.tasks.update_one(Q(user, {"id": t["id"]}),
+                    {"$set": {"status": "done", "completed_at": datetime.now(timezone.utc).isoformat()}})
+                return {"routed_to": "task_complete", "record": t}
+
+    # Fallback → task note
+    return {"routed_to": "task", "record": await _create_note_task(user, summary)}
+
+
 SEED_ORG = {
     "id": "org-feastcloud",
     "name": "FeastCloud Foods Pvt. Ltd.",

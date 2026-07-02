@@ -2,15 +2,15 @@ import { NavLink, useNavigate } from "react-router-dom";
 import { getUser, clearSession } from "@/lib/api";
 import { useI18n, LANGS } from "@/lib/i18n";
 import VoiceFab from "@/components/VoiceFab";
-import { Utensils, ClipboardList, ScrollText, Package, ChefHat, Calendar, LayoutDashboard, LogOut, ChevronDown, Truck, Users, IndianRupee, Settings, Building2, Factory } from "lucide-react";
+import { Utensils, ClipboardList, ScrollText, Package, ChefHat, Calendar, LayoutDashboard, LogOut, ChevronDown, Truck, Users, IndianRupee, Settings, Building2, Factory, UtensilsCrossed, LayoutGrid } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
 
 const NAV_BY_ROLE = {
-  owner:       ["dashboard", "task_feed", "pos", "kds", "inventory", "production", "procurement", "crm", "recipes", "attendance", "payroll", "organization", "settings"],
-  manager:     ["dashboard", "task_feed", "pos", "kds", "inventory", "production", "procurement", "crm", "attendance", "payroll", "settings"],
+  owner:       ["dashboard", "task_feed", "pos", "kds", "tables", "menu_admin", "inventory", "production", "procurement", "crm", "recipes", "attendance", "payroll", "organization", "settings"],
+  manager:     ["dashboard", "task_feed", "pos", "kds", "tables", "menu_admin", "inventory", "production", "procurement", "crm", "attendance", "payroll", "settings"],
   chef:        ["task_feed", "kds", "recipes", "inventory", "production"],
-  cashier:     ["task_feed", "pos", "kds", "crm"],
+  cashier:     ["task_feed", "pos", "kds", "tables", "crm"],
   cleaner:     ["task_feed", "attendance"],
   helper:      ["task_feed", "inventory", "attendance"],
   storekeeper: ["task_feed", "inventory", "procurement", "attendance"],
@@ -21,6 +21,8 @@ const ROUTES = {
   task_feed:    { to: "/tasks", icon: ClipboardList, key: "task_feed" },
   pos:          { to: "/pos", icon: Utensils, key: "pos" },
   kds:          { to: "/kds", icon: ChefHat, key: "kds" },
+  tables:       { to: "/tables", icon: LayoutGrid, key: "tables" },
+  menu_admin:   { to: "/menu-admin", icon: UtensilsCrossed, key: "menu_admin" },
   inventory:    { to: "/inventory", icon: Package, key: "inventory" },
   production:   { to: "/production", icon: Factory, key: "production" },
   procurement:  { to: "/procurement", icon: Truck, key: "procurement" },
