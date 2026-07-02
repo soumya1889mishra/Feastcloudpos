@@ -1,0 +1,96 @@
+{
+  "project_name": "Restaurant OS - Staff-First AI Multilingual",
+  "theme_strategy": "hybrid_fullstack",
+  "archetype": "Archetype 1 (Organic & Earthy) blended with Archetype 4 (Swiss & High-Contrast) for operational clarity.",
+  "emotion": "Welcoming, tactile, energetic, culturally grounded but highly modern and functional. Avoids sterile-corporate and AI-slop purple.",
+  "colors": {
+    "light_mode": {
+      "background": "#FDFBF7",
+      "surface": "#FFFFFF",
+      "surface_raised": "#F5F2EB",
+      "text_primary": "#1A1A1A",
+      "text_secondary": "#5C5C5C",
+      "border": "#EBE8E0"
+    },
+    "dark_mode": {
+      "background": "#0D0E12",
+      "surface": "#16171D",
+      "surface_raised": "#22242D",
+      "text_primary": "#F2F2F2",
+      "text_secondary": "#A0A0A5",
+      "border": "#2A2C35"
+    },
+    "brand": {
+      "primary": "#D14A28",
+      "primary_hover": "#B23D20",
+      "secondary": "#F8B02B",
+      "accent_green": "#3DA45B",
+      "accent_red": "#D84339"
+    }
+  },
+  "typography": {
+    "headings": {
+      "family": "Outfit, sans-serif",
+      "weights": ["600", "700"],
+      "usage": "Use tight tracking. Expressive and energetic."
+    },
+    "body": {
+      "family": "Manrope, sans-serif",
+      "weights": ["400", "500", "600"],
+      "usage": "Clean geometric sans for high legibility in multiple languages."
+    },
+    "mono": {
+      "family": "JetBrains Mono, monospace",
+      "weights": ["500", "600"],
+      "usage": "MANDATORY for prices, quantities, and ticket numbers. Ensures vertical data alignment."
+    }
+  },
+  "spacing_and_layout": {
+    "general_philosophy": "Generous Spacing (Tailwind Scale). Tactile large touch targets for frontline workers.",
+    "touch_targets": "Minimum 48x48px for frontline screens. Buttons need p-4 or p-6 to feel grabbable.",
+    "kds_layout": "Control Room Grid. Strict grid-cols. Density with high contrast. Deep grays (#16171D) with off-white text to prevent eye strain.",
+    "pos_layout": "Function-Forward Minimalism. Progressive disclosure. Visible grid to structure alignment of orders, modifiers, and totals."
+  },
+  "surfaces_and_components": {
+    "pos_buttons": "Tactile variant: Soft shadows + sharp inner contrast + 1px border to make buttons pressable and reduce cognitive load during rush.",
+    "kds_cards": "Flat deep gray with 1px border. Do not use glossy overlays. Overdue tickets get a desaturated red border and subtle inner glow.",
+    "headers": "Solid backgrounds with hard bottom borders. Do not use glassmorphism in high-glare environments (POS).",
+    "ai_voice_fab": "Prominent, oversized Floating Action Button (FAB) for AI voice dictation in all operational screens, colored in Brand Primary.",
+    "component_library": "Use Shadcn customized heavily. Remove standard Vercel borders on POS cards to rely on tactile shadows."
+  },
+  "motion_and_interactions": {
+    "philosophy": "Intent-Based Motion. Micro-delays and subtle scale-down (scale-[0.98]) on button press to confirm action and prevent double-taps.",
+    "accessibility": "Respect prefers-reduced-motion. High contrast focus states (ring-2 ring-primary). Focus states must be higher contrast."
+  },
+  "accessibility": {
+    "contrast": "Ensure 4.5:1 ratio for normal text. KDS dark mode uses off-white to reduce halation/blurring on flat black.",
+    "testing": "All interactive and key informational elements MUST include a 'data-testid' attribute (kebab-case, role-based)."
+  },
+  "media": {
+    "strategy": "Vibrant and warm imagery for onboarding and owner dashboards. purely functional/distraction-free for POS/KDS.",
+    "images": [
+      {
+        "url": "https://images.pexels.com/photos/36870973/pexels-photo-36870973.jpeg",
+        "description": "Professional chef tossing a pan of vegetables in a commercial kitchen",
+        "category": "onboarding_chef_role"
+      },
+      {
+        "url": "https://images.pexels.com/photos/25904150/pexels-photo-25904150.jpeg",
+        "description": "Sunlit café interior in India featuring orange stools",
+        "category": "onboarding_owner_role"
+      },
+      {
+        "url": "https://images.unsplash.com/photo-1615885108069-7d5bef9a7e22?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjAzMzl8MHwxfHNlYXJjaHwxfHxzYWZmcm9uJTIwbWFyaWdvbGQlMjBzcGljZXMlMjB0ZXh0dXJlfGVufDB8fHx8MTc4Mjk3MzEzN3ww&ixlib=rb-4.1.0&q=85",
+        "description": "Saffron texture background",
+        "category": "login_background_texture"
+      }
+    ]
+  },
+  "instructions_to_main_agent": [
+    "Build frontline UIs (POS, KDS) with extreme focus on touch-friendly targets and reduced clicks.",
+    "Ensure the KDS module strictly applies the dark_mode color palette for low-light kitchens.",
+    "Use JetBrains Mono for ALL numeric data (prices, times, ticket IDs) to ensure precise alignment.",
+    "Implement the large AI Voice Dictation mic button (FAB) universally across frontline views.",
+    "Every interactive element MUST have a 'data-testid' attribute (e.g., data-testid='pos-pay-button')."
+  ]
+}
