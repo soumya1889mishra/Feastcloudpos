@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
-import { Plus, Minus, Trash2, Loader2, CreditCard, Wallet, Smartphone, CheckCircle2 } from "lucide-react";
+import { Plus, Minus, Trash2, Loader2, CreditCard, Wallet, Smartphone, CheckCircle2, Printer } from "lucide-react";
 import { toast } from "sonner";
 
 export default function POS() {
@@ -46,6 +46,11 @@ export default function POS() {
       setCart([]);
       setPayOrder(data); // open pay dialog
     } catch { toast.error("Failed"); } finally { setLoading(false); }
+  };
+
+  const printKot = (orderId) => {
+    const token = localStorage.getItem("ros_token");
+    window.open(`${process.env.REACT_APP_BACKEND_URL}/api/orders/${orderId}/kot?auth=${token}`, "_blank", "width=420,height=700");
   };
 
   const subtotal = payOrder?.total || 0;
@@ -214,7 +219,7 @@ export default function POS() {
             </div>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setPayOrder(null)}>Later</Button>
+            <Button variant="outline" onClick={() => printKot(payOrder.id)} data-testid="pay-kot-btn"><Printer className="h-4 w-4" /> Print KOT</Button>
             <Button data-testid="pay-settle-btn" onClick={settlePayment} className="tactile"><CheckCircle2 className="h-4 w-4" /> Collect ₹{grandTotal.toFixed(2)}</Button>
           </DialogFooter>
         </DialogContent>

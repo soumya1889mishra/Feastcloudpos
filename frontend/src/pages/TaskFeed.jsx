@@ -3,7 +3,7 @@ import { api, getUser } from "@/lib/api";
 import { useI18n, loc } from "@/lib/i18n";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Check, Circle, Loader2, Zap } from "lucide-react";
+import { Check, Circle, Loader2, Zap, Camera } from "lucide-react";
 import { toast } from "sonner";
 
 const PRIORITY_STYLES = {
@@ -17,6 +17,7 @@ export default function TaskFeed() {
   const user = getUser();
   const [tasks, setTasks] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [uploadingFor, setUploadingFor] = useState(null);
 
   const load = async () => {
     setLoading(true);
@@ -33,6 +34,22 @@ export default function TaskFeed() {
   const startTask = async (id) => {
     await api.patch(`/tasks/${id}`, { status: "in_progress" });
     load();
+  };
+
+  const uploadPhoto = async (taskId, file) => {
+    if (!file) return;
+    setUploadingFor(taskId);
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      form.append("purpose", "task_photo");
+      const { data } = await api.post("/uploads", form, { headers: { "Content-Type": "multipart/form-data" } });
+      await api.patch(`/tasks/${taskId}/photo`, { file_id: data.id });
+      await api.patch(`/tasks/${taskId}`, { status: "done" });
+      toast.success("Photo attached · Task done");
+      load();
+    } catch { toast.error("Upload failed"); }
+    finally { setUploadingFor(null); }
   };
 
   const open = tasks.filter((t) => t.status !== "done");
@@ -97,6 +114,17 @@ export default function TaskFeed() {
                     <Circle className="h-3 w-3" /> Start
                   </Button>
                 )}
+                <label className="inline-flex items-center gap-1 px-3 h-9 rounded-md border border-input text-sm font-medium tactile cursor-pointer hover:bg-muted" data-testid={`task-photo-label-${task.id}`}>
+                  {uploadingFor === task.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Camera className="h-3.5 w-3.5" />}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    onChange={(e) => uploadPhoto(task.id, e.target.files?.[0])}
+                    className="hidden"
+                    data-testid={`task-photo-input-${task.id}`}
+                  />
+                </label>
                 <Button data-testid={`task-done-${task.id}`} size="sm" onClick={() => complete(task.id)} className="tactile">
                   <Check className="h-4 w-4" /> {t("mark_done")}
                 </Button>

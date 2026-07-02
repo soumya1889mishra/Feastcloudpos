@@ -1,18 +1,24 @@
 """
 Staff-First AI Multilingual Restaurant Operating System - Backend
 """
-from fastapi import FastAPI, APIRouter, HTTPException, Depends, UploadFile, File, Form
+from fastapi import FastAPI, APIRouter, HTTPException, Depends, UploadFile, File, Form, Header, Query
+from fastapi.responses import Response, HTMLResponse
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 import os
 import io
+import csv
 import json
+import hmac
+import hashlib
 import logging
 import uuid
 import jwt
 import bcrypt
+import requests
+from urllib.parse import quote
 from pathlib import Path
 from pydantic import BaseModel, Field
 from typing import List, Optional, Literal
@@ -913,6 +919,393 @@ async def aggregator_order(body: dict, user: dict = Depends(current_user)):
     await db.orders.insert_one(order)
     order.pop("_id", None)
     return order
+
+
+
+# =========================================================
+# Object Storage (Emergent) — photo proof
+# =========================================================
+STORAGE_URL = "https://integrations.emergentagent.com/objstore/api/v1/storage"
+APP_NAME = "feastcloud"
+_storage_key = None
+
+
+def init_storage():
+    global _storage_key
+    if _storage_key:
+        return _storage_key
+    try:
+        r = requests.post(f"{STORAGE_URL}/init", json={"emergent_key": EMERGENT_LLM_KEY}, timeout=30)
+        r.raise_for_status()
+        _storage_key = r.json()["storage_key"]
+        logger.info("Storage initialized")
+    except Exception as e:
+        logger.error(f"Storage init failed: {e}")
+    return _storage_key
+
+
+def put_object(path: str, data: bytes, content_type: str) -> dict:
+    key = init_storage()
+    r = requests.put(
+        f"{STORAGE_URL}/objects/{path}",
+        headers={"X-Storage-Key": key, "Content-Type": content_type},
+        data=data, timeout=120,
+    )
+    r.raise_for_status()
+    return r.json()
+
+
+def get_object(path: str) -> tuple:
+    key = init_storage()
+    r = requests.get(
+        f"{STORAGE_URL}/objects/{path}",
+        headers={"X-Storage-Key": key}, timeout=60,
+    )
+    r.raise_for_status()
+    return r.content, r.headers.get("Content-Type", "application/octet-stream")
+
+
+@app.on_event("startup")
+async def on_startup_storage():
+    init_storage()
+
+
+@api.post("/uploads")
+async def upload_file(file: UploadFile = File(...), purpose: str = Form("task_photo"), user: dict = Depends(current_user)):
+    ext = (file.filename or "bin").split(".")[-1].lower()
+    path = f"{APP_NAME}/uploads/{user['id']}/{uuid.uuid4()}.{ext}"
+    data = await file.read()
+    if len(data) > 8 * 1024 * 1024:
+        raise HTTPException(400, "File too large (max 8MB)")
+    result = put_object(path, data, file.content_type or "image/jpeg")
+    doc = {
+        "id": str(uuid.uuid4()),
+        "storage_path": result["path"],
+        "original_filename": file.filename,
+        "content_type": file.content_type,
+        "size": result["size"],
+        "uploaded_by": user["id"],
+        "purpose": purpose,
+        "is_deleted": False,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    await db.files.insert_one(doc)
+    doc.pop("_id", None)
+    return doc
+
+
+@api.get("/files/{file_id}")
+async def serve_file(file_id: str, auth: Optional[str] = Query(None), authorization: Optional[str] = Header(None)):
+    # Accept either Bearer header OR ?auth=token
+    token = None
+    if authorization and authorization.startswith("Bearer "):
+        token = authorization.split(" ", 1)[1]
+    elif auth:
+        token = auth
+    if not token:
+        raise HTTPException(401, "Not authenticated")
+    try:
+        jwt.decode(token, JWT_SECRET, algorithms=["HS256"])
+    except jwt.PyJWTError:
+        raise HTTPException(401, "Invalid token")
+    rec = await db.files.find_one({"id": file_id, "is_deleted": False})
+    if not rec:
+        raise HTTPException(404, "Not found")
+    data, ct = get_object(rec["storage_path"])
+    return Response(content=data, media_type=rec.get("content_type", ct))
+
+
+@api.patch("/tasks/{task_id}/photo")
+async def attach_task_photo(task_id: str, body: dict, user: dict = Depends(current_user)):
+    file_id = body.get("file_id")
+    await db.tasks.update_one({"id": task_id}, {"$set": {"photo_file_id": file_id}})
+    return await db.tasks.find_one({"id": task_id}, {"_id": 0})
+
+
+# =========================================================
+# Aggregator Webhooks — Swiggy / Zomato
+# =========================================================
+def _verify_signature(body: bytes, signature: Optional[str], secret: str) -> bool:
+    if not secret or not signature:
+        return True  # dev mode: allow unsigned (add secret in prod)
+    expected = hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, signature)
+
+
+async def _create_aggregator_order(source: str, items: list, total: float, external_id: str, customer: dict):
+    count = await db.orders.count_documents({})
+    order = {
+        "id": str(uuid.uuid4()),
+        "ticket_no": 1000 + count + 1,
+        "table": source.upper(),
+        "items": items,
+        "total": float(total),
+        "status": "new",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "cashier": source.title(),
+        "source": source,
+        "external_id": external_id,
+        "customer": customer,
+    }
+    await db.orders.insert_one(order)
+    order.pop("_id", None)
+    return order
+
+
+@app.post("/api/webhooks/swiggy")
+async def webhook_swiggy(request_data: dict, x_swiggy_signature: Optional[str] = Header(None)):
+    # In prod: verify HMAC signature with SWIGGY_WEBHOOK_SECRET
+    settings = await db.settings.find_one({"key": "aggregator"}) or {}
+    if not settings.get("swiggy_online", True):
+        return {"accepted": False, "reason": "outlet offline"}
+    items = [
+        {"item_id": i.get("item_id", ""), "name": i.get("name", ""), "qty": int(i.get("quantity", 1)),
+         "price": float(i.get("price", 0)), "station": i.get("station", "main")}
+        for i in request_data.get("items", [])
+    ]
+    total = float(request_data.get("total", sum(i["qty"] * i["price"] for i in items)))
+    external_id = request_data.get("order_id", str(uuid.uuid4()))
+    customer = {
+        "name": request_data.get("customer_name", ""),
+        "phone": request_data.get("customer_phone", ""),
+        "address": request_data.get("delivery_address", ""),
+    }
+    order = await _create_aggregator_order("swiggy", items, total, external_id, customer)
+    return {"accepted": True, "ticket_no": order["ticket_no"], "id": order["id"]}
+
+
+@app.post("/api/webhooks/zomato")
+async def webhook_zomato(request_data: dict, x_zomato_signature: Optional[str] = Header(None)):
+    settings = await db.settings.find_one({"key": "aggregator"}) or {}
+    if not settings.get("zomato_online", True):
+        return {"accepted": False, "reason": "outlet offline"}
+    items = [
+        {"item_id": i.get("item_id", ""), "name": i.get("name", ""), "qty": int(i.get("qty", 1)),
+         "price": float(i.get("price", 0)), "station": i.get("station", "main")}
+        for i in request_data.get("items", [])
+    ]
+    total = float(request_data.get("order_total", sum(i["qty"] * i["price"] for i in items)))
+    external_id = request_data.get("order_id", str(uuid.uuid4()))
+    customer = {
+        "name": request_data.get("customer", {}).get("name", ""),
+        "phone": request_data.get("customer", {}).get("phone", ""),
+        "address": request_data.get("customer", {}).get("address", ""),
+    }
+    order = await _create_aggregator_order("zomato", items, total, external_id, customer)
+    return {"accepted": True, "ticket_no": order["ticket_no"], "id": order["id"]}
+
+
+@api.get("/settings/aggregator")
+async def get_aggregator_settings(user: dict = Depends(current_user)):
+    s = await db.settings.find_one({"key": "aggregator"}, {"_id": 0}) or {
+        "key": "aggregator", "swiggy_online": True, "zomato_online": True,
+    }
+    return s
+
+
+@api.patch("/settings/aggregator")
+async def update_aggregator_settings(body: dict, user: dict = Depends(current_user)):
+    update = {k: bool(v) for k, v in body.items() if k in ["swiggy_online", "zomato_online"]}
+    await db.settings.update_one({"key": "aggregator"}, {"$set": {"key": "aggregator", **update}}, upsert=True)
+    return await db.settings.find_one({"key": "aggregator"}, {"_id": 0})
+
+
+# =========================================================
+# WhatsApp vendor share (no API keys — uses wa.me link)
+# =========================================================
+@api.get("/purchase-orders/{po_id}/whatsapp-link")
+async def po_whatsapp(po_id: str, user: dict = Depends(current_user)):
+    po = await db.purchase_orders.find_one({"id": po_id}, {"_id": 0})
+    if not po:
+        raise HTTPException(404, "PO not found")
+    vendor = await db.vendors.find_one({"id": po["vendor_id"]}, {"_id": 0})
+    if not vendor:
+        raise HTTPException(404, "Vendor not found")
+
+    accept_token = uuid.uuid4().hex[:16]
+    await db.purchase_orders.update_one({"id": po_id}, {"$set": {"accept_token": accept_token}})
+
+    frontend_url = os.environ.get("FRONTEND_URL", "")
+    lines = [f"📦 *FeastCloud Purchase Order*", f"PO: *{po['po_no']}*", ""]
+    for it in po["items"]:
+        lines.append(f"• {it.get('name')} — {it.get('qty')} {it.get('unit', '')} @ ₹{it.get('rate')}")
+    lines.append("")
+    lines.append(f"*Total: ₹{po['total']:.2f}*")
+    lines.append("")
+    if frontend_url:
+        lines.append(f"✅ Accept: {frontend_url}/vendor/accept/{po_id}?token={accept_token}")
+    lines.append("Reply YES to confirm.")
+    message = "\n".join(lines)
+
+    phone = "".join(c for c in vendor.get("phone", "") if c.isdigit())
+    wa_link = f"https://wa.me/{phone}?text={quote(message)}"
+    return {"wa_link": wa_link, "phone": vendor.get("phone"), "vendor_name": vendor.get("name"), "message": message}
+
+
+@app.post("/api/vendor/accept/{po_id}")
+async def vendor_accept_po(po_id: str, token: str = Query(...)):
+    po = await db.purchase_orders.find_one({"id": po_id})
+    if not po:
+        raise HTTPException(404, "PO not found")
+    if po.get("accept_token") != token:
+        raise HTTPException(403, "Invalid token")
+    await db.purchase_orders.update_one(
+        {"id": po_id},
+        {"$set": {"vendor_accepted": True, "vendor_accepted_at": datetime.now(timezone.utc).isoformat()}},
+    )
+    return {"ok": True, "po_no": po["po_no"], "vendor_name": po["vendor_name"]}
+
+
+# =========================================================
+# Onboarding — menu CSV import, staff invite, outlet setup
+# =========================================================
+@api.patch("/onboarding/outlet")
+async def update_outlet(body: dict, user: dict = Depends(current_user)):
+    if user["role"] not in ["owner", "manager"]:
+        raise HTTPException(403, "Owner or manager only")
+    outlet_name = body.get("outlet_name", "").strip()
+    if not outlet_name:
+        raise HTTPException(400, "outlet_name required")
+    await db.users.update_many({}, {"$set": {"outlet": outlet_name}})
+    return {"ok": True, "outlet": outlet_name}
+
+
+@api.post("/onboarding/menu-import")
+async def import_menu(file: UploadFile = File(...), user: dict = Depends(current_user)):
+    if user["role"] not in ["owner", "manager"]:
+        raise HTTPException(403, "Owner or manager only")
+    content = (await file.read()).decode("utf-8-sig", errors="ignore")
+    reader = csv.DictReader(io.StringIO(content))
+    added = 0
+    for row in reader:
+        name = (row.get("name") or row.get("Name") or "").strip()
+        if not name:
+            continue
+        try:
+            price = float(row.get("price") or row.get("Price") or 0)
+        except Exception:
+            price = 0
+        doc = {
+            "id": str(uuid.uuid4()),
+            "name": name,
+            "name_hi": (row.get("name_hi") or "").strip() or None,
+            "name_ta": (row.get("name_ta") or "").strip() or None,
+            "category": (row.get("category") or "Uncategorized").strip(),
+            "price": price,
+            "station": (row.get("station") or "main").strip(),
+            "veg": (row.get("veg") or "true").lower() in ["true", "yes", "1", "veg"],
+            "available": True,
+        }
+        await db.menu.insert_one(doc)
+        added += 1
+    return {"added": added}
+
+
+@api.post("/onboarding/invite-staff")
+async def invite_staff(body: dict, user: dict = Depends(current_user)):
+    if user["role"] not in ["owner", "manager"]:
+        raise HTTPException(403, "Owner or manager only")
+    email = body.get("email", "").lower().strip()
+    if not email:
+        raise HTTPException(400, "email required")
+    if await db.users.find_one({"email": email}):
+        raise HTTPException(400, "user exists")
+    doc = {
+        "id": str(uuid.uuid4()),
+        "email": email,
+        "name": body.get("name", email.split("@")[0]),
+        "role": body.get("role", "helper"),
+        "outlet": user.get("outlet", "FeastCloud - Bengaluru"),
+        "lang": "en",
+        "password": hash_pw(body.get("password", DEMO_PASSWORD)),
+    }
+    await db.users.insert_one(doc)
+    doc.pop("_id", None); doc.pop("password", None)
+    return doc
+
+
+# =========================================================
+# KDS station routing / expo
+# =========================================================
+@api.get("/kds/expo")
+async def kds_expo(user: dict = Depends(current_user)):
+    orders = await db.orders.find(
+        {"status": {"$in": ["new", "preparing", "ready"]}}, {"_id": 0}
+    ).sort("created_at", 1).to_list(200)
+    stations = {}
+    for o in orders:
+        for it in o["items"]:
+            st = it.get("station", "main")
+            if st not in stations:
+                stations[st] = []
+            stations[st].append({
+                "ticket_no": o["ticket_no"],
+                "table": o["table"],
+                "item": it,
+                "created_at": o["created_at"],
+                "status": o["status"],
+                "source": o.get("source"),
+            })
+    return {"stations": stations, "orders": orders}
+
+
+# =========================================================
+# KOT print (HTML)
+# =========================================================
+@api.get("/orders/{order_id}/kot", response_class=HTMLResponse)
+async def kot_html(order_id: str, auth: Optional[str] = Query(None)):
+    if auth:
+        try:
+            jwt.decode(auth, JWT_SECRET, algorithms=["HS256"])
+        except jwt.PyJWTError:
+            raise HTTPException(401, "Invalid token")
+    order = await db.orders.find_one({"id": order_id}, {"_id": 0})
+    if not order:
+        raise HTTPException(404, "Order not found")
+    by_station = {}
+    for it in order["items"]:
+        st = it.get("station", "main")
+        by_station.setdefault(st, []).append(it)
+
+    kot_time = datetime.fromisoformat(order["created_at"]).strftime("%d %b %H:%M")
+    station_blocks = ""
+    for st, its in by_station.items():
+        rows = "".join(
+            f"<tr><td style='padding:4px 8px;font-weight:700;font-size:20px'>×{it['qty']}</td>"
+            f"<td style='padding:4px 8px;font-size:18px'>{it['name']}</td></tr>"
+            for it in its
+        )
+        station_blocks += f"""
+        <div style='page-break-after: always; padding:16px; border-top:2px dashed #333; margin-top:8px'>
+          <div style='text-align:center; font-weight:800; font-size:22px; text-transform:uppercase; letter-spacing:2px; margin-bottom:8px'>{st}</div>
+          <table style='width:100%; border-collapse:collapse'>{rows}</table>
+        </div>"""
+
+    html = f"""<!doctype html><html><head><meta charset="utf-8"><title>KOT #{order['ticket_no']}</title>
+<style>body {{font-family:'Courier New',monospace;max-width:400px;margin:0 auto;padding:12px}}
+@media print {{ body {{margin:0}} }}</style></head>
+<body>
+<div style='text-align:center;border-bottom:2px solid #000;padding-bottom:8px'>
+  <div style='font-size:14px;font-weight:600'>FeastCloud OS</div>
+  <div style='font-size:28px;font-weight:800'>KOT #{order['ticket_no']}</div>
+  <div style='font-size:14px'>Table: <b>{order['table']}</b> · {kot_time}</div>
+  {f"<div style='font-size:12px;color:#666'>Source: {order.get('source','').upper()}</div>" if order.get('source') else ''}
+</div>
+{station_blocks}
+<script>window.onload=()=>window.print();</script>
+</body></html>"""
+    return HTMLResponse(content=html)
+
+
+# =========================================================
+# Menu list for onboarding preview
+# =========================================================
+@api.delete("/menu/{item_id}")
+async def delete_menu_item(item_id: str, user: dict = Depends(current_user)):
+    if user["role"] not in ["owner", "manager"]:
+        raise HTTPException(403, "Owner or manager only")
+    await db.menu.delete_one({"id": item_id})
+    return {"ok": True}
 
 
 app.include_router(api)

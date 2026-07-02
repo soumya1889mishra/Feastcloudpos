@@ -1,55 +1,66 @@
-# Restaurant OS - Staff-First AI Multilingual
+# FeastCloud OS — Staff-First AI Multilingual Restaurant Operating System
 
 ## Original Problem Statement
-Build a Staff-First AI Multilingual Restaurant Operating System for the Indian food service market — not just a POS, but a full OS where every staff member knows the next task in their own language, with AI turning voice into clean operational data.
+Build a Staff-First AI Multilingual Restaurant Operating System for feastcloud.in — a commercial-grade multi-format Restaurant OS (not just POS). Every staff member knows the next task in their own language, with AI turning voice + photos into clean operational data.
 
-## Core Value Proposition
-"Every staff member knows the next task, in their own language, with AI turning voice, photos and routine actions into clean operational data."
+## Brand
+- Colors from feastcloud.in: primary vermilion `#e74c3c`, accent orange `#ff6b35`, slate `#2c3e50`
+- Product name: **FeastCloud OS**, tagline: "Every staff member. Every language. Every task."
 
-## User Personas (Roles)
-- **Owner / Manager** — cross-outlet dashboards, task oversight
-- **Chef** — station-focused KDS, recipes with multilingual SOP
-- **Cashier / Server** — low-click POS with large buttons
-- **Cleaner / Helper / Storekeeper** — icon-led task feeds, voice input
+## User Personas
+Owner · Manager · Head Chef · Cashier · Cleaner · Helper · Storekeeper (each has tailored nav & UX)
 
-## Implemented (v1.0 — 2026-02-07)
-- ✅ **Auth**: JWT with 7 seeded role-based demo accounts (password: `demo1234`)
-- ✅ **Role-based Task Feed**: 13 seeded tasks; role-filtered; priority sorting; start/complete flow
-- ✅ **Multilingual UI**: English + Hindi + Tamil (task titles, menu items, UI strings)
-- ✅ **POS**: 8 menu items with categories, cart, ticket creation with computed totals
-- ✅ **KDS (dark mode)**: Live tickets, elapsed timer, overdue indicator, status advancement (new→preparing→ready)
-- ✅ **Inventory**: 8 items with reorder-level alerts, +/- stock adjustment, low-stock badge
-- ✅ **Recipes**: Multilingual SOP cards with steps, ingredients, station
-- ✅ **Attendance**: Check-in/out with computed hours
-- ✅ **Owner Dashboard**: Revenue, orders, tasks, low-stock alerts, 7-day trend chart, orders by status
-- ✅ **AI Voice FAB** (universal): MediaRecorder → Whisper STT → Claude Sonnet 4.6 → structured JSON action (GRN, wastage, task, note); save as task
-- ✅ **Design**: Terracotta+Marigold palette, Outfit/Manrope/JetBrains Mono fonts, tactile large touch targets
+## Implemented (v1.1 — 2026-02-07)
+### Core
+- ✅ **JWT auth** — 7 role-based demo accounts (password `demo1234`)
+- ✅ **Trilingual UI** — English + हिन्दी + தமிழ் (menu, task titles, all UI strings)
+- ✅ **Role-based Task Feed** with priority + station tags
+- ✅ **POS with real payment flow** — discount %, GST rates (0/5/12/18), split payment method (Cash / UPI / Card), customer loyalty credit
+- ✅ **KDS (dark mode)** — live tickets, elapsed timer, overdue indicator, station tag, status advancement
+- ✅ **Inventory** — reorder-level alerts, +/- adjustment, auto-increment on GRN
+- ✅ **Recipes** — multilingual SOP cards with steps + ingredients
+- ✅ **Attendance** — check-in/out with computed hours
+
+### Business modules (v1.1 additions)
+- ✅ **Procurement** — Vendors (4 seeded), Purchase Orders (auto-numbered PO-2026-####), GRN receipt with automatic inventory replenishment
+- ✅ **CRM & Loyalty** — Customer profiles (visits/spend/points), Feedback capture (1-5 stars + comment), loyalty auto-credit on payment
+- ✅ **Payroll** — Attendance-based gross calculation, PF (12%) + ESI (0.75%) deductions, net payable, CSV export
+- ✅ **Aggregator ingest** — POST /api/aggregator/order stub for Swiggy/Zomato push
+
+### AI (all via Emergent Universal LLM Key)
+- ✅ **Voice FAB** (universal, floating, all pages) — MediaRecorder → OpenAI Whisper (STT, multilingual) → Claude Sonnet 4.6 → structured JSON action (GRN / wastage / stock_count / 86_item / task_complete / note)
+- ✅ Save any AI action as a task in one tap
+
+### Owner Dashboard
+- Revenue today, orders today, task completion, low-stock count
+- 7-day revenue trend line chart, orders by status bar chart, low-stock alert list
 
 ## Tech Stack
-- Backend: FastAPI + MongoDB (motor), JWT, bcrypt
+- Backend: FastAPI + MongoDB (motor), JWT, bcrypt, emergentintegrations
 - Frontend: React 19, Tailwind, shadcn/ui, Recharts, Sonner
-- AI: emergentintegrations — `whisper-1` (STT) + `anthropic/claude-sonnet-4-6` (parse)
-- Universal Key: `EMERGENT_LLM_KEY`
+- AI: `whisper-1` (STT), `anthropic/claude-sonnet-4-6` (parse)
 
-## Backlog (Prioritized)
-### P0 remaining
-- Add barcode/QR scanner UI for storekeeper GRN
-- Photo proof upload on task completion (object storage)
+## Test Results
+- iteration_2.json: Backend **14/14 pass**, Frontend **100% critical flows pass**
+- No critical bugs; minor a11y warning (DialogDescription) non-blocking
+
+## Backlog
+### P0 next
+- Aggregator sync for Swiggy/Zomato (real webhooks + item availability push)
+- Photo proof on task completion (object storage)
+- Onboarding wizard for a new owner (create outlet, upload menu CSV)
 
 ### P1
-- Procurement engine (PR → RFQ → PO → GRN → invoice)
-- Vendor portal / WhatsApp acceptance
-- Central kitchen production planning
-- Payroll export (CSV / spreadsheet formats)
-- CRM: guest feedback + loyalty
+- POS: KOT print, split bill, table map view, running/parked bills
+- KDS: multi-station routing (tandoor / hot / cold / griddle), expo screen, bump timing SLA
+- Inventory: batch/expiry, store transfers, wastage/variance vs recipes
+- Procurement: PR → RFQ → PO flow, WhatsApp vendor acceptance, invoice matching
+- CRM: campaign engine, WhatsApp broadcast, review QR
+- Multi-outlet governance (company → brand → outlet)
 
 ### P2
-- Advanced AI auto-actions (auto-draft POs from depletion)
-- Multi-outlet hierarchy management
-- Hotel PMS integration (banquet/room service)
+- Central kitchen production planning
+- Hotel PMS integration
 - Franchise controls + advanced approvals
-- Offline-first sync with local queues
-- Ads attribution + spend orchestration
-
-## Credentials
-See `/app/memory/test_credentials.md`
+- Offline-first sync
+- Owner insights via LLM narratives ("Your food cost is up 3% because...")

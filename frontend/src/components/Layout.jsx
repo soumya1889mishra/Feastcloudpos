@@ -2,13 +2,13 @@ import { NavLink, useNavigate } from "react-router-dom";
 import { getUser, clearSession } from "@/lib/api";
 import { useI18n, LANGS } from "@/lib/i18n";
 import VoiceFab from "@/components/VoiceFab";
-import { Utensils, ClipboardList, ScrollText, Package, ChefHat, Calendar, LayoutDashboard, LogOut, ChevronDown, Truck, Users, IndianRupee } from "lucide-react";
+import { Utensils, ClipboardList, ScrollText, Package, ChefHat, Calendar, LayoutDashboard, LogOut, ChevronDown, Truck, Users, IndianRupee, Settings, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
 
 const NAV_BY_ROLE = {
-  owner:       ["dashboard", "task_feed", "pos", "kds", "inventory", "procurement", "crm", "recipes", "attendance", "payroll"],
-  manager:     ["dashboard", "task_feed", "pos", "kds", "inventory", "procurement", "crm", "attendance", "payroll"],
+  owner:       ["dashboard", "task_feed", "pos", "kds", "inventory", "procurement", "crm", "recipes", "attendance", "payroll", "settings"],
+  manager:     ["dashboard", "task_feed", "pos", "kds", "inventory", "procurement", "crm", "attendance", "payroll", "settings"],
   chef:        ["task_feed", "kds", "recipes", "inventory"],
   cashier:     ["task_feed", "pos", "kds", "crm"],
   cleaner:     ["task_feed", "attendance"],
@@ -27,6 +27,7 @@ const ROUTES = {
   recipes:     { to: "/recipes", icon: ScrollText, key: "recipes" },
   attendance:  { to: "/attendance", icon: Calendar, key: "attendance" },
   payroll:     { to: "/payroll", icon: IndianRupee, key: "payroll" },
+  settings:    { to: "/settings", icon: Settings, key: "settings" },
 };
 
 export default function Layout({ children, dark = false }) {

@@ -1,0 +1,45 @@
+{
+  "summary": "Iteration 3 end-to-end backend + frontend testing. Verified 5 new feature modules: Aggregator webhooks (Swiggy/Zomato) + settings toggle, Object storage uploads + task photo attach + auth-protected file serve, WhatsApp vendor share (wa.me link) + public token-based vendor accept endpoint, Onboarding wizard (outlet + menu CSV import + staff invite), and KOT print HTML + KDS station routing. 17/17 backend pytest tests pass. All new frontend flows verified via Playwright: onboarding wizard (steps 1-4) completes successfully, Settings toggles fire toasts + persist, KDS chef view shows station tabs (all/main/hot/tandoor/griddle) and SWIGGY/ZOMATO source badges on tickets, cleaner tasks show camera capture=environment inputs, procurement WhatsApp button opens wa.me link in new tab, /vendor/accept/{poId}?token=... public page auto-confirms and shows PO number.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "/api/webhooks/swiggy|zomato", "issue": "Emoji chars in the whatsapp message body (📦, ✅) get replaced with U+FFFD when the browser resolves wa.me → api.whatsapp.com redirect. Root wa_link from server contains proper %F0%9F%93%A6 encoding via urllib.parse.quote so backend is correct — investigate if we should strip emojis for wider client compat."},
+      {"endpoint": "/api/webhooks/swiggy|zomato", "issue": "Webhook signature verification is a no-op in dev mode (see _verify_signature). Add HMAC secret enforcement before production."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Settings", "issues": ["Toast for Zomato toggle shows 'ZOMATO OFFLINE' correctly; UI reflects state after ~500-1000ms — consider optimistic UI feedback shorter."]}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration3.py",
+    "/app/backend/tests/test_feastcloud.py",
+    "/app/test_reports/pytest/iteration3_results.xml"
+  ],
+  "action_items": [
+    "OPTIONAL: strip or normalize emoji chars in wa.me message body — WhatsApp web renders some as replacement chars in URL.",
+    "OPTIONAL: enable HMAC signature enforcement on Swiggy/Zomato webhooks by setting SWIGGY_WEBHOOK_SECRET / ZOMATO_WEBHOOK_SECRET in .env and un-stubbing _verify_signature.",
+    "OPTIONAL: split /app/backend/server.py (now 1324 lines) into routers/{onboarding,uploads,webhooks,whatsapp,kot,settings}.py — this was raised in iteration_2 and grew further."
+  ],
+  "critical_code_review_comments": [
+    "server.py grew from ~900 to 1324 lines. Splitting into routers is now high priority for maintainability.",
+    "put_object/get_object use requests (sync) inside async handlers — for large files this blocks the event loop. Consider httpx.AsyncClient or run_in_executor.",
+    "vendor_accept_po uses uuid4().hex[:16] as accept_token — 64 bits of entropy is reasonable but consider secrets.token_urlsafe for stronger tokens.",
+    "onboarding/menu-import does not validate CSV size / row count — a malicious upload could insert unbounded menu rows.",
+    "invite-staff lowercases email server-side but the client sends the raw casing — align to force-lowercase in UI to avoid confusion.",
+    "get_aggregator_settings returns raw dict; safer to return a Pydantic model with defaults ensured."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration3.py"
+  ],
+  "success_rate": {"backend": "100% (17/17)", "frontend": "100% (all iteration 3 flows pass)"},
+  "test_credentials": "See /app/memory/test_credentials.md — all demo accounts use password 'demo1234'. Tests created a TEST_ prefixed staff user via /onboarding/invite-staff.",
+  "seed_data_creation": "Iteration 3 tests created: several aggregator swiggy/zomato orders (visible in KDS with source badge), one TEST_ purchase order per test run with accept_token set, one temporary invited staff user (test_staff_<hex>@feastcloud.in), two menu items imported from CSV, and one uploaded PNG file record. All prefixed TEST_ where possible.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "New iteration 3 endpoints all working: POST /api/webhooks/{swiggy,zomato} (PUBLIC, no auth) — returns {accepted, ticket_no, id}; GET/PATCH /api/settings/aggregator; POST /api/uploads (multipart file+purpose) → {id, storage_path}; GET /api/files/{id}?auth=TOKEN (or Bearer header) serves image bytes; PATCH /api/tasks/{id}/photo attaches file_id; GET /api/purchase-orders/{id}/whatsapp-link (auth) returns wa_link + generates accept_token on PO; POST /api/vendor/accept/{id}?token=... (PUBLIC) confirms PO; PATCH /api/onboarding/outlet, POST /api/onboarding/menu-import (multipart csv), POST /api/onboarding/invite-staff; GET /api/orders/{id}/kot?auth=TOKEN returns HTML KOT. Frontend routes: /onboarding, /settings, /vendor/accept/:poId. Data-testids: onboarding-page, onboarding-outlet-input, onboarding-next-1..3, onboarding-sample-csv, onboarding-csv-input, staff-name, staff-email, staff-role (select), staff-password, staff-invite-btn, onboarding-finish, settings-page, agg-toggle-swiggy_online, agg-toggle-zomato_online, kds-station-{all,main,hot,tandoor,griddle}, task-photo-label-*, task-photo-input-* (capture=environment), po-whatsapp-*, vendor-accept-page. Note: chef default landing page is /kds, cleaner default is /tasks (not /dashboard) — adjust wait_for_url patterns.",
+  "rca of the issue": "N/A — no bugs found. One backend test initially failed due to server-side email lowercasing (email 'TEST_...' → 'test_...' by /invite-staff handler). Fixed test to use lowercase input. This is server behavior, not a bug."
+}

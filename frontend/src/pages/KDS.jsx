@@ -13,6 +13,7 @@ function elapsed(iso) {
 export default function KDS() {
   const { t } = useI18n();
   const [orders, setOrders] = useState([]);
+  const [station, setStation] = useState("all");
   const [, setTick] = useState(0);
 
   const load = async () => { const { data } = await api.get("/kds"); setOrders(data); };
@@ -28,6 +29,9 @@ export default function KDS() {
     load();
   };
 
+  const stations = Array.from(new Set(orders.flatMap((o) => o.items.map((i) => i.station || "main"))));
+  const filtered = station === "all" ? orders : orders.filter((o) => o.items.some((i) => (i.station || "main") === station));
+
   return (
     <div className="dark min-h-screen bg-background text-foreground -mx-4 -my-6 px-4 py-6" data-testid="kds-page">
       <div className="max-w-7xl mx-auto">
@@ -36,14 +40,27 @@ export default function KDS() {
             <h1 className="text-3xl font-bold tracking-tight flex items-center gap-2"><Flame className="h-6 w-6 text-primary" /> {t("kds")}</h1>
             <div className="text-xs text-muted-foreground uppercase tracking-widest">Live · auto refresh 5s</div>
           </div>
-          <div className="text-sm mono text-muted-foreground">{orders.length} active</div>
+          <div className="text-sm mono text-muted-foreground">{filtered.length} active</div>
         </div>
 
-        {orders.length === 0 ? (
+        <div className="flex gap-2 mb-4 overflow-x-auto no-scrollbar">
+          {["all", ...stations].map((s) => (
+            <button
+              key={s}
+              data-testid={`kds-station-${s}`}
+              onClick={() => setStation(s)}
+              className={`px-3 py-1.5 rounded-full text-xs font-mono uppercase whitespace-nowrap tactile border ${
+                station === s ? "bg-primary text-primary-foreground border-primary" : "bg-card border-border text-muted-foreground"
+              }`}
+            >{s} · {s === "all" ? orders.length : orders.filter((o) => o.items.some((i) => (i.station || "main") === s)).length}</button>
+          ))}
+        </div>
+
+        {filtered.length === 0 ? (
           <div className="text-center py-16 text-muted-foreground">No active tickets</div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-            {orders.map((o) => {
+            {filtered.map((o) => {
               const secs = Math.floor((Date.now() - new Date(o.created_at).getTime()) / 1000);
               const overdue = secs > 600; // 10 min
               return (
@@ -60,6 +77,7 @@ export default function KDS() {
                     <div className="text-right">
                       <div className="text-xs text-muted-foreground uppercase">{t("table")}</div>
                       <div className="text-lg mono font-semibold">{o.table}</div>
+                      {o.source && <div className="text-[10px] mono uppercase text-primary">{o.source}</div>}
                     </div>
                   </div>
                   <div className={`flex items-center gap-1 text-sm mono mb-3 ${overdue ? "text-destructive" : "text-accent"}`}>

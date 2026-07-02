@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from "@/components/ui/dialog";
-import { ShoppingCart, Truck, Package, CheckCircle2, Star, Plus, Trash2 } from "lucide-react";
+import { ShoppingCart, Truck, Package, CheckCircle2, Star, Plus, Trash2, MessageCircle } from "lucide-react";
 import { toast } from "sonner";
 
 export default function Procurement() {
@@ -45,6 +45,14 @@ export default function Procurement() {
       await api.post(`/purchase-orders/${po.id}/receive`, { items: po.items });
       toast.success(`GRN created · Inventory updated`);
       load();
+    } catch { toast.error("Failed"); }
+  };
+
+  const shareWhatsApp = async (po) => {
+    try {
+      const { data } = await api.get(`/purchase-orders/${po.id}/whatsapp-link`);
+      window.open(data.wa_link, "_blank");
+      toast.success(`Opening WhatsApp for ${data.vendor_name}`);
     } catch { toast.error("Failed"); }
   };
 
@@ -149,9 +157,17 @@ export default function Procurement() {
                   <div className="text-sm text-muted-foreground">{p.vendor_name} · {p.items.length} items · <span className="mono font-semibold">₹{p.total.toFixed(2)}</span></div>
                 </div>
                 {p.status === "sent" && (
-                  <Button data-testid={`po-receive-${p.id}`} size="sm" onClick={() => receivePO(p)}>
-                    <CheckCircle2 className="h-4 w-4" /> Receive & GRN
-                  </Button>
+                  <div className="flex gap-2">
+                    <Button data-testid={`po-whatsapp-${p.id}`} size="sm" variant="outline" onClick={() => shareWhatsApp(p)} className="text-emerald-700 border-emerald-500/40 hover:bg-emerald-50">
+                      <MessageCircle className="h-4 w-4" /> WhatsApp
+                    </Button>
+                    <Button data-testid={`po-receive-${p.id}`} size="sm" onClick={() => receivePO(p)}>
+                      <CheckCircle2 className="h-4 w-4" /> Receive & GRN
+                    </Button>
+                  </div>
+                )}
+                {p.vendor_accepted && (
+                  <Badge className="bg-emerald-600 text-white">Vendor ACK ✓</Badge>
                 )}
               </div>
             </Card>
