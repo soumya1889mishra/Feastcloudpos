@@ -49,7 +49,7 @@ class User(BaseModel):
     email: str
     name: str
     role: Role
-    outlet: str = "Spice Route - Bandra"
+    outlet: str = "FeastCloud - Bengaluru"
     lang: str = "en"
 
 
@@ -186,13 +186,13 @@ async def current_user(cred: HTTPAuthorizationCredentials = Depends(security)) -
 DEMO_PASSWORD = "demo1234"
 
 SEED_USERS = [
-    {"email": "owner@spiceroute.in", "name": "Priya Menon", "role": "owner"},
-    {"email": "manager@spiceroute.in", "name": "Ravi Kumar", "role": "manager"},
-    {"email": "chef@spiceroute.in", "name": "Chef Arjun", "role": "chef"},
-    {"email": "cashier@spiceroute.in", "name": "Sunita Rao", "role": "cashier"},
-    {"email": "cleaner@spiceroute.in", "name": "Ramesh S.", "role": "cleaner"},
-    {"email": "helper@spiceroute.in", "name": "Deepak K.", "role": "helper"},
-    {"email": "store@spiceroute.in", "name": "Meena Iyer", "role": "storekeeper"},
+    {"email": "owner@feastcloud.in", "name": "Priya Menon", "role": "owner"},
+    {"email": "manager@feastcloud.in", "name": "Ravi Kumar", "role": "manager"},
+    {"email": "chef@feastcloud.in", "name": "Chef Arjun", "role": "chef"},
+    {"email": "cashier@feastcloud.in", "name": "Sunita Rao", "role": "cashier"},
+    {"email": "cleaner@feastcloud.in", "name": "Ramesh S.", "role": "cleaner"},
+    {"email": "helper@feastcloud.in", "name": "Deepak K.", "role": "helper"},
+    {"email": "store@feastcloud.in", "name": "Meena Iyer", "role": "storekeeper"},
 ]
 
 SEED_TASKS = [
@@ -281,7 +281,7 @@ async def seed_db():
     if await db.users.count_documents({}) == 0:
         pw = hash_pw(DEMO_PASSWORD)
         for u in SEED_USERS:
-            doc = {**u, "id": str(uuid.uuid4()), "password": pw, "outlet": "Spice Route - Bandra", "lang": "en"}
+            doc = {**u, "id": str(uuid.uuid4()), "password": pw, "outlet": "FeastCloud - Bengaluru", "lang": "en"}
             await db.users.insert_one(doc)
         logger.info("Seeded users")
 
@@ -620,6 +620,299 @@ async def parse_voice(body: dict, user: dict = Depends(current_user)):
         parsed = {"action_type": "note", "summary": text, "confidence": 0.4}
 
     return {"transcript": text, "action": parsed}
+
+
+# =========================================================
+# Procurement — Vendors, Purchase Orders, GRN
+# =========================================================
+SEED_VENDORS = [
+    {"name": "Fresh Farms Bengaluru", "contact": "Kumar Reddy", "phone": "+91 98450 12345", "email": "orders@freshfarms.in", "categories": ["Vegetables", "Fruits"], "rating": 4.6},
+    {"name": "Karnataka Dairy Co-op", "contact": "Latha M.", "phone": "+91 97430 55621", "email": "supply@kmf.coop", "categories": ["Dairy"], "rating": 4.8},
+    {"name": "Coastal Meats Pvt Ltd", "contact": "Anwar Sheikh", "phone": "+91 90080 71234", "email": "sales@coastalmeats.in", "categories": ["Chicken", "Mutton", "Seafood"], "rating": 4.3},
+    {"name": "Aromatic Spice House", "contact": "Rajesh Iyer", "phone": "+91 98860 33210", "email": "trade@aromaticspice.in", "categories": ["Spices", "Dry Goods"], "rating": 4.5},
+]
+
+SEED_CUSTOMERS = [
+    {"name": "Anita Sharma", "phone": "+91 98765 43210", "email": "anita@example.com", "visits": 12, "total_spend": 8420, "loyalty_points": 84, "last_visit": "2026-02-05"},
+    {"name": "Vikas Patel", "phone": "+91 98111 22334", "email": "", "visits": 5, "total_spend": 3160, "loyalty_points": 31, "last_visit": "2026-02-06"},
+    {"name": "Fatima Sheikh", "phone": "+91 90080 77890", "email": "fatima@example.com", "visits": 22, "total_spend": 15650, "loyalty_points": 156, "last_visit": "2026-02-07"},
+]
+
+
+async def seed_business():
+    if await db.vendors.count_documents({}) == 0:
+        for v in SEED_VENDORS:
+            await db.vendors.insert_one({**v, "id": str(uuid.uuid4()), "created_at": datetime.now(timezone.utc).isoformat()})
+    if await db.customers.count_documents({}) == 0:
+        for c in SEED_CUSTOMERS:
+            await db.customers.insert_one({**c, "id": str(uuid.uuid4())})
+
+
+@app.on_event("startup")
+async def on_startup_business():
+    await seed_business()
+
+
+# ---------------- Vendors ----------------
+@api.get("/vendors")
+async def list_vendors(user: dict = Depends(current_user)):
+    return await db.vendors.find({}, {"_id": 0}).to_list(200)
+
+
+@api.post("/vendors")
+async def create_vendor(body: dict, user: dict = Depends(current_user)):
+    doc = {
+        "id": str(uuid.uuid4()),
+        "name": body.get("name", "Unnamed"),
+        "contact": body.get("contact", ""),
+        "phone": body.get("phone", ""),
+        "email": body.get("email", ""),
+        "categories": body.get("categories", []),
+        "rating": float(body.get("rating", 0)),
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    await db.vendors.insert_one(doc)
+    doc.pop("_id", None)
+    return doc
+
+
+# ---------------- Purchase Orders ----------------
+@api.get("/purchase-orders")
+async def list_pos(user: dict = Depends(current_user)):
+    return await db.purchase_orders.find({}, {"_id": 0}).sort("created_at", -1).to_list(200)
+
+
+@api.post("/purchase-orders")
+async def create_po(body: dict, user: dict = Depends(current_user)):
+    items = body.get("items", [])
+    total = sum(float(i.get("qty", 0)) * float(i.get("rate", 0)) for i in items)
+    count = await db.purchase_orders.count_documents({})
+    po = {
+        "id": str(uuid.uuid4()),
+        "po_no": f"PO-{2026}-{count + 1:04d}",
+        "vendor_id": body.get("vendor_id"),
+        "vendor_name": body.get("vendor_name", ""),
+        "items": items,
+        "total": total,
+        "status": "sent",  # sent | received | cancelled
+        "expected_date": body.get("expected_date", ""),
+        "created_by": user["name"],
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    await db.purchase_orders.insert_one(po)
+    po.pop("_id", None)
+    return po
+
+
+@api.post("/purchase-orders/{po_id}/receive")
+async def receive_po(po_id: str, body: dict, user: dict = Depends(current_user)):
+    po = await db.purchase_orders.find_one({"id": po_id})
+    if not po:
+        raise HTTPException(404, "PO not found")
+    received_items = body.get("items", po.get("items", []))
+    grn = {
+        "id": str(uuid.uuid4()),
+        "grn_no": f"GRN-{2026}-{await db.grns.count_documents({}) + 1:04d}",
+        "po_id": po_id,
+        "po_no": po["po_no"],
+        "vendor_name": po["vendor_name"],
+        "items": received_items,
+        "received_by": user["name"],
+        "received_at": datetime.now(timezone.utc).isoformat(),
+    }
+    await db.grns.insert_one(grn)
+    await db.purchase_orders.update_one({"id": po_id}, {"$set": {"status": "received", "received_at": grn["received_at"]}})
+
+    # Auto-add stock to inventory (best-effort by name match)
+    for it in received_items:
+        name = it.get("name")
+        qty = float(it.get("qty", 0))
+        if name and qty > 0:
+            inv_item = await db.inventory.find_one({"name": name})
+            if inv_item:
+                await db.inventory.update_one(
+                    {"id": inv_item["id"]},
+                    {"$set": {"stock": float(inv_item["stock"]) + qty, "last_updated": grn["received_at"]}},
+                )
+    grn.pop("_id", None)
+    return grn
+
+
+@api.get("/grns")
+async def list_grns(user: dict = Depends(current_user)):
+    return await db.grns.find({}, {"_id": 0}).sort("received_at", -1).to_list(200)
+
+
+# =========================================================
+# CRM — Customers, Feedback
+# =========================================================
+@api.get("/customers")
+async def list_customers(user: dict = Depends(current_user)):
+    return await db.customers.find({}, {"_id": 0}).sort("total_spend", -1).to_list(500)
+
+
+@api.post("/customers")
+async def create_customer(body: dict, user: dict = Depends(current_user)):
+    doc = {
+        "id": str(uuid.uuid4()),
+        "name": body.get("name", ""),
+        "phone": body.get("phone", ""),
+        "email": body.get("email", ""),
+        "visits": 0,
+        "total_spend": 0,
+        "loyalty_points": 0,
+        "last_visit": None,
+    }
+    await db.customers.insert_one(doc)
+    doc.pop("_id", None)
+    return doc
+
+
+@api.get("/feedback")
+async def list_feedback(user: dict = Depends(current_user)):
+    return await db.feedback.find({}, {"_id": 0}).sort("created_at", -1).to_list(200)
+
+
+@api.post("/feedback")
+async def create_feedback(body: dict, user: dict = Depends(current_user)):
+    doc = {
+        "id": str(uuid.uuid4()),
+        "customer_name": body.get("customer_name", "Anonymous"),
+        "phone": body.get("phone", ""),
+        "rating": int(body.get("rating", 5)),
+        "comment": body.get("comment", ""),
+        "order_id": body.get("order_id"),
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    await db.feedback.insert_one(doc)
+    doc.pop("_id", None)
+    return doc
+
+
+# =========================================================
+# Payments (POS) — GST, discount, split
+# =========================================================
+@api.post("/orders/{order_id}/pay")
+async def pay_order(order_id: str, body: dict, user: dict = Depends(current_user)):
+    order = await db.orders.find_one({"id": order_id})
+    if not order:
+        raise HTTPException(404, "Order not found")
+
+    subtotal = float(order["total"])
+    discount_pct = float(body.get("discount_pct", 0))
+    discount = round(subtotal * discount_pct / 100, 2)
+    after_disc = subtotal - discount
+    gst_rate = float(body.get("gst_rate", 5))
+    gst = round(after_disc * gst_rate / 100, 2)
+    grand_total = round(after_disc + gst, 2)
+
+    payments = body.get("payments", [])  # [{method:'cash'|'upi'|'card', amount:number}]
+    paid = round(sum(float(p.get("amount", 0)) for p in payments), 2)
+    if abs(paid - grand_total) > 0.5:
+        raise HTTPException(400, f"Payment mismatch: paid {paid} vs total {grand_total}")
+
+    receipt = {
+        "subtotal": subtotal,
+        "discount_pct": discount_pct,
+        "discount": discount,
+        "gst_rate": gst_rate,
+        "gst": gst,
+        "grand_total": grand_total,
+        "payments": payments,
+        "customer_name": body.get("customer_name", ""),
+        "customer_phone": body.get("customer_phone", ""),
+        "paid_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+    await db.orders.update_one({"id": order_id}, {"$set": {"status": "paid", "receipt": receipt}})
+
+    # Update customer stats if phone provided
+    phone = body.get("customer_phone", "").strip()
+    if phone:
+        cust = await db.customers.find_one({"phone": phone})
+        if cust:
+            await db.customers.update_one(
+                {"id": cust["id"]},
+                {"$set": {
+                    "visits": int(cust.get("visits", 0)) + 1,
+                    "total_spend": float(cust.get("total_spend", 0)) + grand_total,
+                    "loyalty_points": int(cust.get("loyalty_points", 0)) + int(grand_total // 100),
+                    "last_visit": datetime.now(timezone.utc).date().isoformat(),
+                }},
+            )
+
+    order = await db.orders.find_one({"id": order_id}, {"_id": 0})
+    return order
+
+
+# =========================================================
+# Payroll — attendance-based export
+# =========================================================
+@api.get("/payroll")
+async def payroll_summary(user: dict = Depends(current_user)):
+    """Compute payroll from attendance records (last 30 days)."""
+    users = await db.users.find({}, {"_id": 0, "password": 0}).to_list(200)
+    hourly_rate = {"owner": 0, "manager": 250, "chef": 220, "cashier": 130, "cleaner": 90, "helper": 100, "storekeeper": 140}
+    records = await db.attendance.find({}, {"_id": 0}).to_list(2000)
+    summary = []
+    for u in users:
+        user_recs = [r for r in records if r["user_id"] == u["id"] and r.get("hours")]
+        total_hours = round(sum(float(r["hours"]) for r in user_recs), 2)
+        rate = hourly_rate.get(u["role"], 100)
+        gross = round(total_hours * rate, 2)
+        pf = round(gross * 0.12, 2)
+        esi = round(gross * 0.0075, 2)
+        net = round(gross - pf - esi, 2)
+        summary.append({
+            "user_id": u["id"],
+            "name": u["name"],
+            "role": u["role"],
+            "hours": total_hours,
+            "rate": rate,
+            "gross": gross,
+            "pf": pf,
+            "esi": esi,
+            "net": net,
+            "shifts": len(user_recs),
+        })
+    return summary
+
+
+@api.get("/payroll/export.csv")
+async def payroll_csv(user: dict = Depends(current_user)):
+    from fastapi.responses import Response
+    data = await payroll_summary(user)
+    lines = ["Name,Role,Shifts,Hours,Rate (₹/hr),Gross (₹),PF (12%),ESI (0.75%),Net (₹)"]
+    for r in data:
+        lines.append(f"{r['name']},{r['role']},{r['shifts']},{r['hours']},{r['rate']},{r['gross']},{r['pf']},{r['esi']},{r['net']}")
+    return Response(
+        content="\n".join(lines),
+        media_type="text/csv",
+        headers={"Content-Disposition": f"attachment; filename=payroll-{datetime.now().strftime('%Y-%m-%d')}.csv"},
+    )
+
+
+# =========================================================
+# Aggregator Ingest (Swiggy/Zomato stub)
+# =========================================================
+@api.post("/aggregator/order")
+async def aggregator_order(body: dict, user: dict = Depends(current_user)):
+    """Push an order from an aggregator (Swiggy/Zomato/etc). Adds to KDS."""
+    count = await db.orders.count_documents({})
+    order = {
+        "id": str(uuid.uuid4()),
+        "ticket_no": 1000 + count + 1,
+        "table": body.get("source", "Swiggy").upper(),
+        "items": body.get("items", []),
+        "total": float(body.get("total", 0)),
+        "status": "new",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "cashier": body.get("source", "Aggregator"),
+        "source": body.get("source", "swiggy"),
+    }
+    await db.orders.insert_one(order)
+    order.pop("_id", None)
+    return order
 
 
 app.include_router(api)

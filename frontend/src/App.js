@@ -13,6 +13,9 @@ import Inventory from "@/pages/Inventory";
 import Recipes from "@/pages/Recipes";
 import Attendance from "@/pages/Attendance";
 import Dashboard from "@/pages/Dashboard";
+import Procurement from "@/pages/Procurement";
+import CRM from "@/pages/CRM";
+import Payroll from "@/pages/Payroll";
 import Layout from "@/components/Layout";
 
 function Private({ children, dark }) {
@@ -46,6 +49,9 @@ export default function App() {
           <Route path="/recipes" element={<Private><Recipes /></Private>} />
           <Route path="/attendance" element={<Private><Attendance /></Private>} />
           <Route path="/dashboard" element={<Private><Dashboard /></Private>} />
+          <Route path="/procurement" element={<Private><Procurement /></Private>} />
+          <Route path="/crm" element={<Private><CRM /></Private>} />
+          <Route path="/payroll" element={<Private><Payroll /></Private>} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </BrowserRouter>

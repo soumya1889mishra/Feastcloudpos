@@ -5,7 +5,8 @@ import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import { Plus, Minus, Trash2, Leaf, Loader2 } from "lucide-react";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import { Plus, Minus, Trash2, Loader2, CreditCard, Wallet, Smartphone, CheckCircle2 } from "lucide-react";
 import { toast } from "sonner";
 
 export default function POS() {
@@ -15,6 +16,8 @@ export default function POS() {
   const [table, setTable] = useState("T-1");
   const [cat, setCat] = useState("all");
   const [loading, setLoading] = useState(false);
+  const [payOrder, setPayOrder] = useState(null);
+  const [pay, setPay] = useState({ discount_pct: 0, gst_rate: 5, method: "cash", customer_name: "", customer_phone: "" });
 
   useEffect(() => { api.get("/menu").then((r) => setMenu(r.data)); }, []);
 
@@ -41,7 +44,29 @@ export default function POS() {
       const { data } = await api.post("/orders", { table, items: cart });
       toast.success(`${t("ticket")} #${data.ticket_no} → ${t("kds")}`);
       setCart([]);
+      setPayOrder(data); // open pay dialog
     } catch { toast.error("Failed"); } finally { setLoading(false); }
+  };
+
+  const subtotal = payOrder?.total || 0;
+  const discount = subtotal * pay.discount_pct / 100;
+  const afterDisc = subtotal - discount;
+  const gst = afterDisc * pay.gst_rate / 100;
+  const grandTotal = Math.round((afterDisc + gst) * 100) / 100;
+
+  const settlePayment = async () => {
+    try {
+      await api.post(`/orders/${payOrder.id}/pay`, {
+        discount_pct: pay.discount_pct,
+        gst_rate: pay.gst_rate,
+        payments: [{ method: pay.method, amount: grandTotal }],
+        customer_name: pay.customer_name,
+        customer_phone: pay.customer_phone,
+      });
+      toast.success(`Paid ₹${grandTotal.toFixed(2)} via ${pay.method.toUpperCase()}`);
+      setPayOrder(null);
+      setPay({ discount_pct: 0, gst_rate: 5, method: "cash", customer_name: "", customer_phone: "" });
+    } catch (e) { toast.error(e?.response?.data?.detail || "Payment failed"); }
   };
 
   return (
@@ -132,6 +157,68 @@ export default function POS() {
           </Button>
         </Card>
       </div>
+
+      <Dialog open={!!payOrder} onOpenChange={(o) => !o && setPayOrder(null)}>
+        <DialogContent className="max-w-md" data-testid="pay-dialog">
+          <DialogHeader>
+            <DialogTitle>Settle payment · #{payOrder?.ticket_no}</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="bg-muted/40 rounded-lg p-4 space-y-1">
+              <div className="flex justify-between text-sm"><span>Subtotal</span><span className="mono">₹{subtotal.toFixed(2)}</span></div>
+              <div className="flex justify-between text-sm items-center">
+                <span>Discount</span>
+                <div className="flex items-center gap-2">
+                  <Input type="number" value={pay.discount_pct} onChange={(e) => setPay({ ...pay, discount_pct: parseFloat(e.target.value) || 0 })} className="w-16 h-8 mono text-right" data-testid="pay-discount" />
+                  <span className="text-xs">%</span>
+                  <span className="mono w-16 text-right text-destructive">-₹{discount.toFixed(2)}</span>
+                </div>
+              </div>
+              <div className="flex justify-between text-sm items-center">
+                <span>GST</span>
+                <div className="flex items-center gap-2">
+                  <select value={pay.gst_rate} onChange={(e) => setPay({ ...pay, gst_rate: parseFloat(e.target.value) })} className="h-8 px-2 rounded border border-input bg-background text-sm mono" data-testid="pay-gst">
+                    <option value="0">0%</option><option value="5">5%</option><option value="12">12%</option><option value="18">18%</option>
+                  </select>
+                  <span className="mono w-16 text-right">+₹{gst.toFixed(2)}</span>
+                </div>
+              </div>
+              <div className="border-t pt-2 flex justify-between font-bold">
+                <span>Grand Total</span><span className="mono text-lg" data-testid="pay-grand-total">₹{grandTotal.toFixed(2)}</span>
+              </div>
+            </div>
+
+            <div>
+              <div className="text-xs uppercase text-muted-foreground mb-2">Customer (optional)</div>
+              <div className="grid grid-cols-2 gap-2">
+                <Input placeholder="Name" value={pay.customer_name} onChange={(e) => setPay({ ...pay, customer_name: e.target.value })} data-testid="pay-cust-name" />
+                <Input placeholder="Phone" value={pay.customer_phone} onChange={(e) => setPay({ ...pay, customer_phone: e.target.value })} data-testid="pay-cust-phone" />
+              </div>
+              <div className="text-[10px] text-muted-foreground mt-1">Loyalty points auto-credit if phone matches existing customer</div>
+            </div>
+
+            <div>
+              <div className="text-xs uppercase text-muted-foreground mb-2">Payment method</div>
+              <div className="grid grid-cols-3 gap-2">
+                {[
+                  { m: "cash", label: "Cash", icon: Wallet },
+                  { m: "upi", label: "UPI", icon: Smartphone },
+                  { m: "card", label: "Card", icon: CreditCard },
+                ].map(({ m, label, icon: Icon }) => (
+                  <button key={m} onClick={() => setPay({ ...pay, method: m })} data-testid={`pay-method-${m}`}
+                    className={`flex flex-col items-center gap-1 p-3 rounded-lg border tactile ${pay.method === m ? "border-primary bg-primary/5" : "border-border"}`}>
+                    <Icon className="h-5 w-5" /><span className="text-xs font-medium">{label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setPayOrder(null)}>Later</Button>
+            <Button data-testid="pay-settle-btn" onClick={settlePayment} className="tactile"><CheckCircle2 className="h-4 w-4" /> Collect ₹{grandTotal.toFixed(2)}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

@@ -2,7 +2,7 @@ import { createContext, useContext, useState, useEffect } from "react";
 
 const STRINGS = {
   en: {
-    app_name: "Restaurant OS",
+    app_name: "FeastCloud OS",
     tagline: "Every staff member. Every language. Every task.",
     login: "Sign In",
     email: "Email",
@@ -17,6 +17,9 @@ const STRINGS = {
     recipes: "Recipes",
     attendance: "Attendance",
     dashboard: "Dashboard",
+    procurement: "Procurement",
+    crm: "CRM",
+    payroll: "Payroll",
     tap_to_speak: "Tap to speak",
     listening: "Listening…",
     transcribing: "Transcribing…",
@@ -52,7 +55,7 @@ const STRINGS = {
     good_shift: "Have a great shift",
   },
   hi: {
-    app_name: "रेस्टोरेंट OS",
+    app_name: "फ़ीस्टक्लाउड OS",
     tagline: "हर कर्मचारी। हर भाषा। हर काम।",
     login: "साइन इन करें",
     email: "ईमेल",
@@ -67,6 +70,9 @@ const STRINGS = {
     recipes: "रेसिपी",
     attendance: "उपस्थिति",
     dashboard: "डैशबोर्ड",
+    procurement: "खरीद",
+    crm: "ग्राहक",
+    payroll: "वेतन",
     tap_to_speak: "बोलने के लिए दबाएं",
     listening: "सुन रहे हैं…",
     transcribing: "लिख रहे हैं…",
@@ -102,7 +108,7 @@ const STRINGS = {
     good_shift: "आपकी शिफ्ट शुभ हो",
   },
   ta: {
-    app_name: "உணவகம் OS",
+    app_name: "பீஸ்ட்கிளவுட் OS",
     tagline: "ஒவ்வொரு பணியாளர். ஒவ்வொரு மொழி. ஒவ்வொரு பணி.",
     login: "உள்நுழை",
     email: "மின்னஞ்சல்",
@@ -117,6 +123,9 @@ const STRINGS = {
     recipes: "செய்முறை",
     attendance: "வருகை",
     dashboard: "டாஷ்போர்டு",
+    procurement: "கொள்முதல்",
+    crm: "வாடிக்கையாளர்கள்",
+    payroll: "ஊதியம்",
     tap_to_speak: "பேச அழுத்தவும்",
     listening: "கேட்கிறது…",
     transcribing: "எழுதுகிறது…",

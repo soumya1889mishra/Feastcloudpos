@@ -14,20 +14,20 @@
     --popover: 0 0% 100%;
     --popover-foreground: 0 0% 10%;
 
-    /* Terracotta primary */
-    --primary: 12 68% 49%;
-    --primary-foreground: 40 50% 98%;
+    /* FeastCloud vermilion #e74c3c */
+    --primary: 6 78% 57%;
+    --primary-foreground: 0 0% 100%;
 
-    /* Warm neutral secondary */
-    --secondary: 40 30% 94%;
-    --secondary-foreground: 0 0% 15%;
+    /* Slate secondary #2c3e50 */
+    --secondary: 210 29% 24%;
+    --secondary-foreground: 0 0% 98%;
 
-    --muted: 40 20% 94%;
-    --muted-foreground: 0 0% 40%;
+    --muted: 210 15% 94%;
+    --muted-foreground: 210 10% 40%;
 
-    /* Marigold accent */
-    --accent: 40 92% 57%;
-    --accent-foreground: 0 0% 12%;
+    /* Warm orange accent #ff6b35 */
+    --accent: 16 100% 60%;
+    --accent-foreground: 0 0% 100%;
 
     --destructive: 3 68% 54%;
     --destructive-foreground: 0 0% 100%;
@@ -64,7 +64,7 @@
     --destructive-foreground: 0 0% 100%;
     --border: 228 10% 18%;
     --input: 228 10% 18%;
-    --ring: 12 74% 55%;
+    --ring: 6 78% 60%;
   }
 }
 

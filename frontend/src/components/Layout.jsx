@@ -2,28 +2,31 @@ import { NavLink, useNavigate } from "react-router-dom";
 import { getUser, clearSession } from "@/lib/api";
 import { useI18n, LANGS } from "@/lib/i18n";
 import VoiceFab from "@/components/VoiceFab";
-import { Utensils, ClipboardList, ScrollText, Package, ChefHat, Calendar, LayoutDashboard, LogOut, ChevronDown } from "lucide-react";
+import { Utensils, ClipboardList, ScrollText, Package, ChefHat, Calendar, LayoutDashboard, LogOut, ChevronDown, Truck, Users, IndianRupee } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
 
 const NAV_BY_ROLE = {
-  owner:       ["dashboard", "task_feed", "kds", "inventory", "recipes", "attendance"],
-  manager:     ["dashboard", "task_feed", "pos", "kds", "inventory", "attendance"],
+  owner:       ["dashboard", "task_feed", "pos", "kds", "inventory", "procurement", "crm", "recipes", "attendance", "payroll"],
+  manager:     ["dashboard", "task_feed", "pos", "kds", "inventory", "procurement", "crm", "attendance", "payroll"],
   chef:        ["task_feed", "kds", "recipes", "inventory"],
-  cashier:     ["task_feed", "pos", "kds"],
+  cashier:     ["task_feed", "pos", "kds", "crm"],
   cleaner:     ["task_feed", "attendance"],
   helper:      ["task_feed", "inventory", "attendance"],
-  storekeeper: ["task_feed", "inventory", "attendance"],
+  storekeeper: ["task_feed", "inventory", "procurement", "attendance"],
 };
 
 const ROUTES = {
-  dashboard: { to: "/dashboard", icon: LayoutDashboard, key: "dashboard" },
-  task_feed: { to: "/tasks", icon: ClipboardList, key: "task_feed" },
-  pos:       { to: "/pos", icon: Utensils, key: "pos" },
-  kds:       { to: "/kds", icon: ChefHat, key: "kds" },
-  inventory: { to: "/inventory", icon: Package, key: "inventory" },
-  recipes:   { to: "/recipes", icon: ScrollText, key: "recipes" },
-  attendance:{ to: "/attendance", icon: Calendar, key: "attendance" },
+  dashboard:   { to: "/dashboard", icon: LayoutDashboard, key: "dashboard" },
+  task_feed:   { to: "/tasks", icon: ClipboardList, key: "task_feed" },
+  pos:         { to: "/pos", icon: Utensils, key: "pos" },
+  kds:         { to: "/kds", icon: ChefHat, key: "kds" },
+  inventory:   { to: "/inventory", icon: Package, key: "inventory" },
+  procurement: { to: "/procurement", icon: Truck, key: "procurement" },
+  crm:         { to: "/crm", icon: Users, key: "crm" },
+  recipes:     { to: "/recipes", icon: ScrollText, key: "recipes" },
+  attendance:  { to: "/attendance", icon: Calendar, key: "attendance" },
+  payroll:     { to: "/payroll", icon: IndianRupee, key: "payroll" },
 };
 
 export default function Layout({ children, dark = false }) {
@@ -39,9 +42,9 @@ export default function Layout({ children, dark = false }) {
       <header className="border-b border-border bg-card/70 backdrop-blur sticky top-0 z-30" data-testid="app-header">
         <div className="max-w-7xl mx-auto px-4 py-3 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <div className="h-9 w-9 rounded-lg bg-primary text-primary-foreground grid place-items-center font-bold">R</div>
+            <div className="h-9 w-9 rounded-lg bg-primary text-primary-foreground grid place-items-center font-bold shadow-sm">Fc</div>
             <div>
-              <div className="font-semibold tracking-tight leading-tight">{t("app_name")}</div>
+              <div className="font-semibold tracking-tight leading-tight">FeastCloud <span className="text-xs font-normal text-muted-foreground">OS</span></div>
               <div className="text-xs text-muted-foreground leading-tight">{user?.outlet}</div>
             </div>
           </div>

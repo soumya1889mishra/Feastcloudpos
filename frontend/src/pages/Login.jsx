@@ -48,19 +48,19 @@ export default function Login() {
           className="absolute inset-0"
           style={{
             backgroundImage:
-              "linear-gradient(135deg, rgba(178, 61, 32, 0.92), rgba(140, 40, 20, 0.92)), url('https://images.unsplash.com/photo-1615885108069-7d5bef9a7e22?crop=entropy&cs=srgb&fm=jpg&q=85')",
+              "linear-gradient(135deg, rgba(231, 76, 60, 0.94), rgba(192, 57, 43, 0.94)), url('https://images.unsplash.com/photo-1615885108069-7d5bef9a7e22?crop=entropy&cs=srgb&fm=jpg&q=85')",
             backgroundSize: "cover",
             backgroundPosition: "center",
           }}
         />
         <div className="relative z-10">
           <div className="flex items-center gap-3 mb-8">
-            <div className="h-11 w-11 rounded-xl bg-white/15 backdrop-blur grid place-items-center font-bold text-2xl">R</div>
-            <div className="text-lg font-semibold tracking-tight">{t("app_name")}</div>
+            <div className="h-11 w-11 rounded-xl bg-white/15 backdrop-blur grid place-items-center font-bold text-lg">Fc</div>
+            <div className="text-lg font-semibold tracking-tight">FeastCloud <span className="opacity-80 font-normal text-sm">OS</span></div>
           </div>
           <h1 className="text-4xl xl:text-5xl font-bold leading-tight mb-4" style={{ fontFamily: "Outfit" }}>
             Staff-first.<br />
-            <span className="text-secondary" style={{ color: "#F8B02B" }}>Voice-first.</span><br />
+            <span className="text-secondary" style={{ color: "#ff6b35" }}>Voice-first.</span><br />
             AI-powered.
           </h1>
           <p className="text-white/85 text-base leading-relaxed max-w-md">{t("tagline")}</p>
