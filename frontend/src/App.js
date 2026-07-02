@@ -21,6 +21,7 @@ import Settings from "@/pages/Settings";
 import VendorAccept from "@/pages/VendorAccept";
 import Production from "@/pages/Production";
 import Organization from "@/pages/Organization";
+import Signup from "@/pages/Signup";
 import Layout from "@/components/Layout";
 
 function Private({ children, dark }) {
@@ -46,6 +47,7 @@ export default function App() {
         <Toaster position="top-right" richColors />
         <Routes>
           <Route path="/login" element={<Login />} />
+          <Route path="/signup" element={<Signup />} />
           <Route path="/" element={<Root />} />
           <Route path="/tasks" element={<Private><TaskFeed /></Private>} />
           <Route path="/pos" element={<Private><POS /></Private>} />

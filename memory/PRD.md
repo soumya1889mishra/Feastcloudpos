@@ -75,3 +75,20 @@ Owner · Manager · Head Chef · Cashier · Cleaner · Helper · Storekeeper (ea
 - ✅ Settings page with webhook URLs shown for aggregator account manager handoff.
 
 Test evidence: `/app/test_reports/iteration_3.json` — 17/17 backend pass, all frontend flows verified.
+
+## v1.3 additions (2026-02-07)
+- ✅ **Multi-outlet governance** — Company → Brand → Outlet (`/organization`). Seeded 1 company (FeastCloud Foods), 2 brands, 3 outlets (Bengaluru/Delhi/Hyderabad). Cross-outlet performance table with revenue/orders/AOV per outlet + totals.
+- ✅ **Production runs + Wastage** (`/production`) — Log a recipe run: auto-consumes ingredients per recipe formula × yield multiplier, records theoretical vs actual cost, computes variance. Separate wastage log with reason enum. Variance summary stat row on top.
+- ✅ **Inventory batch/expiry** — Every inventory item now has a Batches dialog (Layers icon). Add batch with qty + expiry date + cost/unit; stock auto-increments. `/api/inventory/expiring?days=7` powers "N expiring" alert.
+- ✅ **AI daily brief on Dashboard** — Sparkles card with Generate/Refresh button → GET `/api/dashboard/insights` calls Claude Sonnet 4.6 with real metrics context (revenue, wastage, variance, low-stock) and returns actionable markdown narrative.
+- ✅ **HMAC signature enforcement + DLQ** — Swiggy/Zomato webhooks now REQUIRE valid `X-{Aggregator}-Signature` (HMAC-SHA256 with `{SWIGGY|ZOMATO}_WEBHOOK_SECRET`). Unsigned/invalid requests return 401 AND get pushed to DLQ. Owner sees DLQ card on Dashboard with Redrive button per entry.
+
+Test evidence: `/app/test_reports/iteration_4.json` — 17/17 backend, 100% frontend flows.
+
+## Known tech-debt for next iteration
+- server.py has grown to 1659 lines — split into `routers/` (webhooks, dlq, org, production, inventory_batches, insights).
+- `_create_aggregator_order` uses `count_documents` for ticket_no — race under concurrency. Move to `$inc` counter.
+- `/production` doesn't wrap multi-inventory updates in a transaction.
+- `/dashboard/insights` has no cache — owner refreshes will burn tokens. Add 30-60s TTL cache.
+- Cross-outlet report uses fixed 48/34/18 split until orders/inventory carry `outlet_id`.
+- Native `<select>` in a few dialogs — replace with shadcn Select for consistency.

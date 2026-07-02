@@ -128,6 +128,13 @@ export default function Login() {
               </Button>
             </form>
           </Card>
+
+          <div className="text-center mt-6 text-sm text-muted-foreground">
+            New to FeastCloud?{" "}
+            <a href="/signup" data-testid="signup-link" className="text-primary font-semibold hover:underline">
+              Create your outlet →
+            </a>
+          </div>
         </div>
       </div>
     </div>

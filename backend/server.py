@@ -170,6 +170,7 @@ def make_token(user: dict) -> str:
         "sub": user["id"],
         "email": user["email"],
         "role": user["role"],
+        "org_id": user.get("org_id", "org-feastcloud"),
         "exp": datetime.now(timezone.utc) + timedelta(days=7),
     }
     return jwt.encode(payload, JWT_SECRET, algorithm="HS256")
@@ -185,7 +186,35 @@ async def current_user(cred: HTTPAuthorizationCredentials = Depends(security)) -
     user = await db.users.find_one({"id": data["sub"]}, {"_id": 0, "password": 0})
     if not user:
         raise HTTPException(status_code=401, detail="User not found")
+    # Ensure org_id present (legacy users default to demo tenant)
+    user["org_id"] = user.get("org_id") or data.get("org_id") or "org-feastcloud"
     return user
+
+
+# ---- Multi-tenancy helpers ----
+def Q(user: dict, extra: Optional[dict] = None) -> dict:
+    """Query filter scoped to the caller's tenant."""
+    q = {"org_id": user.get("org_id", "org-feastcloud")}
+    if extra: q.update(extra)
+    return q
+
+
+def D(user: dict, doc: dict) -> dict:
+    """Stamp tenant id on a document being inserted."""
+    doc["org_id"] = user.get("org_id", "org-feastcloud")
+    return doc
+
+
+DEMO_ORG_ID = "org-feastcloud"
+
+
+async def _backfill_org_id():
+    """Ensure every existing doc has org_id set (idempotent)."""
+    cols = ["users", "tasks", "menu", "orders", "inventory", "recipes", "attendance",
+            "vendors", "purchase_orders", "grns", "customers", "feedback",
+            "production_runs", "wastage", "batches", "files", "webhook_dlq"]
+    for c in cols:
+        await db[c].update_many({"org_id": {"$exists": False}}, {"$set": {"org_id": DEMO_ORG_ID}})
 
 
 # =========================================================
@@ -289,36 +318,115 @@ async def seed_db():
     if await db.users.count_documents({}) == 0:
         pw = hash_pw(DEMO_PASSWORD)
         for u in SEED_USERS:
-            doc = {**u, "id": str(uuid.uuid4()), "password": pw, "outlet": "FeastCloud - Bengaluru", "lang": "en"}
+            doc = {**u, "id": str(uuid.uuid4()), "password": pw, "outlet": "FeastCloud - Bengaluru", "lang": "en", "org_id": DEMO_ORG_ID}
             await db.users.insert_one(doc)
         logger.info("Seeded users")
 
     if await db.tasks.count_documents({}) == 0:
         now = datetime.now(timezone.utc).isoformat()
         for t in SEED_TASKS:
-            await db.tasks.insert_one({**t, "id": str(uuid.uuid4()), "status": "pending", "created_at": now})
+            await db.tasks.insert_one({**t, "id": str(uuid.uuid4()), "status": "pending", "created_at": now, "org_id": DEMO_ORG_ID})
         logger.info("Seeded tasks")
 
     if await db.menu.count_documents({}) == 0:
         for m in SEED_MENU:
-            await db.menu.insert_one({**m, "id": str(uuid.uuid4()), "available": True})
+            await db.menu.insert_one({**m, "id": str(uuid.uuid4()), "available": True, "org_id": DEMO_ORG_ID})
         logger.info("Seeded menu")
 
     if await db.inventory.count_documents({}) == 0:
         now = datetime.now(timezone.utc).isoformat()
         for i in SEED_INVENTORY:
-            await db.inventory.insert_one({**i, "id": str(uuid.uuid4()), "last_updated": now})
+            await db.inventory.insert_one({**i, "id": str(uuid.uuid4()), "last_updated": now, "org_id": DEMO_ORG_ID})
         logger.info("Seeded inventory")
 
     if await db.recipes.count_documents({}) == 0:
         for r in SEED_RECIPES:
-            await db.recipes.insert_one({**r, "id": str(uuid.uuid4())})
+            await db.recipes.insert_one({**r, "id": str(uuid.uuid4()), "org_id": DEMO_ORG_ID})
         logger.info("Seeded recipes")
+
+    # Backfill legacy docs
+    await _backfill_org_id()
 
 
 @app.on_event("startup")
 async def on_startup():
     await seed_db()
+
+
+# =========================================================
+# Signup — NEW tenant self-serve
+# =========================================================
+STARTER_MENU = [
+    {"name": "House Special", "category": "Mains", "price": 250, "station": "hot", "veg": True},
+    {"name": "Chai", "category": "Beverages", "price": 30, "station": "beverage", "veg": True},
+]
+STARTER_INVENTORY = [
+    {"name": "Onion", "unit": "kg", "stock": 0, "reorder_level": 5, "cost_per_unit": 30},
+    {"name": "Tomato", "unit": "kg", "stock": 0, "reorder_level": 5, "cost_per_unit": 32},
+]
+
+
+class SignupBody(BaseModel):
+    company_name: str
+    outlet_name: str
+    owner_name: str
+    email: str
+    password: str
+    city: Optional[str] = ""
+
+
+@api.post("/auth/signup")
+async def signup(body: SignupBody):
+    email = body.email.lower().strip()
+    if not email or not body.password or len(body.password) < 6:
+        raise HTTPException(400, "Email + password (min 6 chars) required")
+    if await db.users.find_one({"email": email}):
+        raise HTTPException(400, "Email already registered")
+
+    org_id = f"org-{uuid.uuid4().hex[:12]}"
+    org_doc = {
+        "id": org_id,
+        "name": body.company_name.strip(),
+        "brands": [{"id": f"brand-{uuid.uuid4().hex[:6]}", "name": body.company_name.strip()}],
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    await db.organizations.insert_one(org_doc)
+
+    outlet_id = f"outlet-{uuid.uuid4().hex[:8]}"
+    outlet_doc = {
+        "id": outlet_id,
+        "name": body.outlet_name.strip(),
+        "brand_id": org_doc["brands"][0]["id"],
+        "city": body.city or "",
+        "type": "casual",
+        "gst": "",
+        "org_id": org_id,
+    }
+    await db.outlets.insert_one(outlet_doc)
+
+    user_id = str(uuid.uuid4())
+    user_doc = {
+        "id": user_id,
+        "email": email,
+        "name": body.owner_name.strip(),
+        "role": "owner",
+        "outlet": body.outlet_name.strip(),
+        "lang": "en",
+        "password": hash_pw(body.password),
+        "org_id": org_id,
+    }
+    await db.users.insert_one(user_doc)
+
+    # Seed a tiny starter set so the new tenant isn't blank
+    now = datetime.now(timezone.utc).isoformat()
+    for m in STARTER_MENU:
+        await db.menu.insert_one({**m, "id": str(uuid.uuid4()), "available": True, "org_id": org_id})
+    for i in STARTER_INVENTORY:
+        await db.inventory.insert_one({**i, "id": str(uuid.uuid4()), "last_updated": now, "org_id": org_id})
+
+    token = make_token(user_doc)
+    user_doc.pop("password", None); user_doc.pop("_id", None)
+    return {"token": token, "user": user_doc}
 
 
 # =========================================================
@@ -348,22 +456,22 @@ async def me(user: dict = Depends(current_user)):
 
 @api.get("/auth/demo-accounts")
 async def demo_accounts():
-    users = await db.users.find({}, {"_id": 0, "password": 0}).to_list(100)
+    users = await db.users.find({"org_id": DEMO_ORG_ID}, {"_id": 0, "password": 0}).to_list(100)
     return {"accounts": users, "password": DEMO_PASSWORD}
 
 
 # ---------------- Tasks ----------------
 @api.get("/tasks")
 async def list_tasks(user: dict = Depends(current_user)):
-    q = {} if user["role"] in ["owner", "manager"] else {"role": user["role"]}
-    tasks = await db.tasks.find(q, {"_id": 0}).to_list(200)
+    extra = None if user["role"] in ["owner", "manager"] else {"role": user["role"]}
+    tasks = await db.tasks.find(Q(user, extra), {"_id": 0}).to_list(200)
     tasks.sort(key=lambda t: ({"high": 0, "medium": 1, "low": 2}.get(t.get("priority", "medium"), 1), t.get("status") == "done"))
     return tasks
 
 
 @api.post("/tasks")
 async def create_task(body: dict, user: dict = Depends(current_user)):
-    task = {
+    task = D(user, {
         "id": str(uuid.uuid4()),
         "title": body.get("title", "Untitled"),
         "role": body.get("role", user["role"]),
@@ -373,7 +481,7 @@ async def create_task(body: dict, user: dict = Depends(current_user)):
         "note": body.get("note"),
         "voice_note": body.get("voice_note"),
         "created_at": datetime.now(timezone.utc).isoformat(),
-    }
+    })
     await db.tasks.insert_one(task)
     task.pop("_id", None)
     return task
@@ -384,30 +492,30 @@ async def update_task(task_id: str, body: dict, user: dict = Depends(current_use
     update = {k: v for k, v in body.items() if k in ["status", "note", "voice_note", "priority"]}
     if update.get("status") == "done":
         update["completed_at"] = datetime.now(timezone.utc).isoformat()
-    await db.tasks.update_one({"id": task_id}, {"$set": update})
-    task = await db.tasks.find_one({"id": task_id}, {"_id": 0})
+    await db.tasks.update_one(Q(user, {"id": task_id}), {"$set": update})
+    task = await db.tasks.find_one(Q(user, {"id": task_id}), {"_id": 0})
     return task
 
 
 # ---------------- Menu ----------------
 @api.get("/menu")
 async def get_menu(user: dict = Depends(current_user)):
-    items = await db.menu.find({}, {"_id": 0}).to_list(500)
+    items = await db.menu.find(Q(user), {"_id": 0}).to_list(500)
     return items
 
 
 @api.patch("/menu/{item_id}")
 async def toggle_menu_item(item_id: str, body: dict, user: dict = Depends(current_user)):
-    await db.menu.update_one({"id": item_id}, {"$set": {"available": bool(body.get("available", True))}})
-    return await db.menu.find_one({"id": item_id}, {"_id": 0})
+    await db.menu.update_one(Q(user, {"id": item_id}), {"$set": {"available": bool(body.get("available", True))}})
+    return await db.menu.find_one(Q(user, {"id": item_id}), {"_id": 0})
 
 
 # ---------------- Orders / KDS ----------------
 @api.post("/orders")
 async def create_order(body: OrderCreate, user: dict = Depends(current_user)):
     total = sum(i.qty * i.price for i in body.items)
-    count = await db.orders.count_documents({})
-    order = {
+    count = await db.orders.count_documents(Q(user))
+    order = D(user, {
         "id": str(uuid.uuid4()),
         "ticket_no": 1000 + count + 1,
         "table": body.table,
@@ -416,7 +524,7 @@ async def create_order(body: OrderCreate, user: dict = Depends(current_user)):
         "status": "new",
         "created_at": datetime.now(timezone.utc).isoformat(),
         "cashier": user["name"],
-    }
+    })
     await db.orders.insert_one(order)
     order.pop("_id", None)
     return order
@@ -424,14 +532,14 @@ async def create_order(body: OrderCreate, user: dict = Depends(current_user)):
 
 @api.get("/orders")
 async def list_orders(status: Optional[str] = None, user: dict = Depends(current_user)):
-    q = {"status": status} if status else {}
-    orders = await db.orders.find(q, {"_id": 0}).sort("created_at", -1).to_list(200)
+    extra = {"status": status} if status else None
+    orders = await db.orders.find(Q(user, extra), {"_id": 0}).sort("created_at", -1).to_list(200)
     return orders
 
 
 @api.get("/kds")
 async def kds_view(user: dict = Depends(current_user)):
-    orders = await db.orders.find({"status": {"$in": ["new", "preparing"]}}, {"_id": 0}).sort("created_at", 1).to_list(100)
+    orders = await db.orders.find(Q(user, {"status": {"$in": ["new", "preparing"]}}), {"_id": 0}).sort("created_at", 1).to_list(100)
     return orders
 
 
@@ -441,14 +549,14 @@ async def update_order_status(order_id: str, body: dict, user: dict = Depends(cu
     update = {"status": new_status}
     if new_status == "ready":
         update["ready_at"] = datetime.now(timezone.utc).isoformat()
-    await db.orders.update_one({"id": order_id}, {"$set": update})
-    return await db.orders.find_one({"id": order_id}, {"_id": 0})
+    await db.orders.update_one(Q(user, {"id": order_id}), {"$set": update})
+    return await db.orders.find_one(Q(user, {"id": order_id}), {"_id": 0})
 
 
 # ---------------- Inventory ----------------
 @api.get("/inventory")
 async def list_inventory(user: dict = Depends(current_user)):
-    items = await db.inventory.find({}, {"_id": 0}).to_list(500)
+    items = await db.inventory.find(Q(user), {"_id": 0}).to_list(500)
     items.sort(key=lambda x: x["stock"] <= x["reorder_level"], reverse=True)
     return items
 
@@ -459,26 +567,26 @@ async def adjust_inventory(item_id: str, body: dict, user: dict = Depends(curren
     if "stock" in body:
         update["stock"] = float(body["stock"])
     if "delta" in body:
-        item = await db.inventory.find_one({"id": item_id})
+        item = await db.inventory.find_one(Q(user, {"id": item_id}))
         if item:
             update["stock"] = max(0, float(item["stock"]) + float(body["delta"]))
-    await db.inventory.update_one({"id": item_id}, {"$set": update})
-    return await db.inventory.find_one({"id": item_id}, {"_id": 0})
+    await db.inventory.update_one(Q(user, {"id": item_id}), {"$set": update})
+    return await db.inventory.find_one(Q(user, {"id": item_id}), {"_id": 0})
 
 
 # ---------------- Recipes ----------------
 @api.get("/recipes")
 async def list_recipes(user: dict = Depends(current_user)):
-    return await db.recipes.find({}, {"_id": 0}).to_list(500)
+    return await db.recipes.find(Q(user), {"_id": 0}).to_list(500)
 
 
 # ---------------- Attendance ----------------
 @api.post("/attendance/check-in")
 async def check_in(user: dict = Depends(current_user)):
-    existing = await db.attendance.find_one({"user_id": user["id"], "check_out": None})
+    existing = await db.attendance.find_one(Q(user, {"user_id": user["id"], "check_out": None}))
     if existing:
         raise HTTPException(status_code=400, detail="Already checked in")
-    doc = {
+    doc = D(user, {
         "id": str(uuid.uuid4()),
         "user_id": user["id"],
         "user_name": user["name"],
@@ -486,7 +594,7 @@ async def check_in(user: dict = Depends(current_user)):
         "check_in": datetime.now(timezone.utc).isoformat(),
         "check_out": None,
         "hours": None,
-    }
+    })
     await db.attendance.insert_one(doc)
     doc.pop("_id", None)
     return doc
@@ -494,33 +602,33 @@ async def check_in(user: dict = Depends(current_user)):
 
 @api.post("/attendance/check-out")
 async def check_out(user: dict = Depends(current_user)):
-    existing = await db.attendance.find_one({"user_id": user["id"], "check_out": None})
+    existing = await db.attendance.find_one(Q(user, {"user_id": user["id"], "check_out": None}))
     if not existing:
         raise HTTPException(status_code=400, detail="Not checked in")
     ci = datetime.fromisoformat(existing["check_in"])
     co = datetime.now(timezone.utc)
     hours = round((co - ci).total_seconds() / 3600, 2)
     await db.attendance.update_one(
-        {"id": existing["id"]},
+        Q(user, {"id": existing["id"]}),
         {"$set": {"check_out": co.isoformat(), "hours": hours}},
     )
-    return await db.attendance.find_one({"id": existing["id"]}, {"_id": 0})
+    return await db.attendance.find_one(Q(user, {"id": existing["id"]}), {"_id": 0})
 
 
 @api.get("/attendance")
 async def list_attendance(user: dict = Depends(current_user)):
-    q = {} if user["role"] in ["owner", "manager"] else {"user_id": user["id"]}
-    records = await db.attendance.find(q, {"_id": 0}).sort("check_in", -1).to_list(200)
+    extra = None if user["role"] in ["owner", "manager"] else {"user_id": user["id"]}
+    records = await db.attendance.find(Q(user, extra), {"_id": 0}).sort("check_in", -1).to_list(200)
     return records
 
 
 # ---------------- Dashboard ----------------
 @api.get("/dashboard/summary")
 async def dashboard_summary(user: dict = Depends(current_user)):
-    orders = await db.orders.find({}, {"_id": 0}).to_list(1000)
-    tasks_total = await db.tasks.count_documents({})
-    tasks_done = await db.tasks.count_documents({"status": "done"})
-    inv = await db.inventory.find({}, {"_id": 0}).to_list(500)
+    orders = await db.orders.find(Q(user), {"_id": 0}).to_list(1000)
+    tasks_total = await db.tasks.count_documents(Q(user))
+    tasks_done = await db.tasks.count_documents(Q(user, {"status": "done"}))
+    inv = await db.inventory.find(Q(user), {"_id": 0}).to_list(500)
     low_stock = [i for i in inv if i["stock"] <= i["reorder_level"]]
 
     today = datetime.now(timezone.utc).date().isoformat()
@@ -664,12 +772,12 @@ async def on_startup_business():
 # ---------------- Vendors ----------------
 @api.get("/vendors")
 async def list_vendors(user: dict = Depends(current_user)):
-    return await db.vendors.find({}, {"_id": 0}).to_list(200)
+    return await db.vendors.find(Q(user), {"_id": 0}).to_list(200)
 
 
 @api.post("/vendors")
 async def create_vendor(body: dict, user: dict = Depends(current_user)):
-    doc = {
+    doc = D(user, {
         "id": str(uuid.uuid4()),
         "name": body.get("name", "Unnamed"),
         "contact": body.get("contact", ""),
@@ -678,7 +786,7 @@ async def create_vendor(body: dict, user: dict = Depends(current_user)):
         "categories": body.get("categories", []),
         "rating": float(body.get("rating", 0)),
         "created_at": datetime.now(timezone.utc).isoformat(),
-    }
+    })
     await db.vendors.insert_one(doc)
     doc.pop("_id", None)
     return doc
@@ -687,26 +795,26 @@ async def create_vendor(body: dict, user: dict = Depends(current_user)):
 # ---------------- Purchase Orders ----------------
 @api.get("/purchase-orders")
 async def list_pos(user: dict = Depends(current_user)):
-    return await db.purchase_orders.find({}, {"_id": 0}).sort("created_at", -1).to_list(200)
+    return await db.purchase_orders.find(Q(user), {"_id": 0}).sort("created_at", -1).to_list(200)
 
 
 @api.post("/purchase-orders")
 async def create_po(body: dict, user: dict = Depends(current_user)):
     items = body.get("items", [])
     total = sum(float(i.get("qty", 0)) * float(i.get("rate", 0)) for i in items)
-    count = await db.purchase_orders.count_documents({})
-    po = {
+    count = await db.purchase_orders.count_documents(Q(user))
+    po = D(user, {
         "id": str(uuid.uuid4()),
         "po_no": f"PO-{2026}-{count + 1:04d}",
         "vendor_id": body.get("vendor_id"),
         "vendor_name": body.get("vendor_name", ""),
         "items": items,
         "total": total,
-        "status": "sent",  # sent | received | cancelled
+        "status": "sent",
         "expected_date": body.get("expected_date", ""),
         "created_by": user["name"],
         "created_at": datetime.now(timezone.utc).isoformat(),
-    }
+    })
     await db.purchase_orders.insert_one(po)
     po.pop("_id", None)
     return po
@@ -714,32 +822,31 @@ async def create_po(body: dict, user: dict = Depends(current_user)):
 
 @api.post("/purchase-orders/{po_id}/receive")
 async def receive_po(po_id: str, body: dict, user: dict = Depends(current_user)):
-    po = await db.purchase_orders.find_one({"id": po_id})
+    po = await db.purchase_orders.find_one(Q(user, {"id": po_id}))
     if not po:
         raise HTTPException(404, "PO not found")
     received_items = body.get("items", po.get("items", []))
-    grn = {
+    grn = D(user, {
         "id": str(uuid.uuid4()),
-        "grn_no": f"GRN-{2026}-{await db.grns.count_documents({}) + 1:04d}",
+        "grn_no": f"GRN-{2026}-{await db.grns.count_documents(Q(user)) + 1:04d}",
         "po_id": po_id,
         "po_no": po["po_no"],
         "vendor_name": po["vendor_name"],
         "items": received_items,
         "received_by": user["name"],
         "received_at": datetime.now(timezone.utc).isoformat(),
-    }
+    })
     await db.grns.insert_one(grn)
-    await db.purchase_orders.update_one({"id": po_id}, {"$set": {"status": "received", "received_at": grn["received_at"]}})
+    await db.purchase_orders.update_one(Q(user, {"id": po_id}), {"$set": {"status": "received", "received_at": grn["received_at"]}})
 
-    # Auto-add stock to inventory (best-effort by name match)
     for it in received_items:
         name = it.get("name")
         qty = float(it.get("qty", 0))
         if name and qty > 0:
-            inv_item = await db.inventory.find_one({"name": name})
+            inv_item = await db.inventory.find_one(Q(user, {"name": name}))
             if inv_item:
                 await db.inventory.update_one(
-                    {"id": inv_item["id"]},
+                    Q(user, {"id": inv_item["id"]}),
                     {"$set": {"stock": float(inv_item["stock"]) + qty, "last_updated": grn["received_at"]}},
                 )
     grn.pop("_id", None)
@@ -748,7 +855,7 @@ async def receive_po(po_id: str, body: dict, user: dict = Depends(current_user))
 
 @api.get("/grns")
 async def list_grns(user: dict = Depends(current_user)):
-    return await db.grns.find({}, {"_id": 0}).sort("received_at", -1).to_list(200)
+    return await db.grns.find(Q(user), {"_id": 0}).sort("received_at", -1).to_list(200)
 
 
 # =========================================================
@@ -756,12 +863,12 @@ async def list_grns(user: dict = Depends(current_user)):
 # =========================================================
 @api.get("/customers")
 async def list_customers(user: dict = Depends(current_user)):
-    return await db.customers.find({}, {"_id": 0}).sort("total_spend", -1).to_list(500)
+    return await db.customers.find(Q(user), {"_id": 0}).sort("total_spend", -1).to_list(500)
 
 
 @api.post("/customers")
 async def create_customer(body: dict, user: dict = Depends(current_user)):
-    doc = {
+    doc = D(user, {
         "id": str(uuid.uuid4()),
         "name": body.get("name", ""),
         "phone": body.get("phone", ""),
@@ -770,7 +877,7 @@ async def create_customer(body: dict, user: dict = Depends(current_user)):
         "total_spend": 0,
         "loyalty_points": 0,
         "last_visit": None,
-    }
+    })
     await db.customers.insert_one(doc)
     doc.pop("_id", None)
     return doc
@@ -778,12 +885,12 @@ async def create_customer(body: dict, user: dict = Depends(current_user)):
 
 @api.get("/feedback")
 async def list_feedback(user: dict = Depends(current_user)):
-    return await db.feedback.find({}, {"_id": 0}).sort("created_at", -1).to_list(200)
+    return await db.feedback.find(Q(user), {"_id": 0}).sort("created_at", -1).to_list(200)
 
 
 @api.post("/feedback")
 async def create_feedback(body: dict, user: dict = Depends(current_user)):
-    doc = {
+    doc = D(user, {
         "id": str(uuid.uuid4()),
         "customer_name": body.get("customer_name", "Anonymous"),
         "phone": body.get("phone", ""),
@@ -791,7 +898,7 @@ async def create_feedback(body: dict, user: dict = Depends(current_user)):
         "comment": body.get("comment", ""),
         "order_id": body.get("order_id"),
         "created_at": datetime.now(timezone.utc).isoformat(),
-    }
+    })
     await db.feedback.insert_one(doc)
     doc.pop("_id", None)
     return doc
@@ -802,7 +909,7 @@ async def create_feedback(body: dict, user: dict = Depends(current_user)):
 # =========================================================
 @api.post("/orders/{order_id}/pay")
 async def pay_order(order_id: str, body: dict, user: dict = Depends(current_user)):
-    order = await db.orders.find_one({"id": order_id})
+    order = await db.orders.find_one(Q(user, {"id": order_id}))
     if not order:
         raise HTTPException(404, "Order not found")
 
@@ -832,15 +939,15 @@ async def pay_order(order_id: str, body: dict, user: dict = Depends(current_user
         "paid_at": datetime.now(timezone.utc).isoformat(),
     }
 
-    await db.orders.update_one({"id": order_id}, {"$set": {"status": "paid", "receipt": receipt}})
+    await db.orders.update_one(Q(user, {"id": order_id}), {"$set": {"status": "paid", "receipt": receipt}})
 
     # Update customer stats if phone provided
     phone = body.get("customer_phone", "").strip()
     if phone:
-        cust = await db.customers.find_one({"phone": phone})
+        cust = await db.customers.find_one(Q(user, {"phone": phone}))
         if cust:
             await db.customers.update_one(
-                {"id": cust["id"]},
+                Q(user, {"id": cust["id"]}),
                 {"$set": {
                     "visits": int(cust.get("visits", 0)) + 1,
                     "total_spend": float(cust.get("total_spend", 0)) + grand_total,
@@ -849,7 +956,7 @@ async def pay_order(order_id: str, body: dict, user: dict = Depends(current_user
                 }},
             )
 
-    order = await db.orders.find_one({"id": order_id}, {"_id": 0})
+    order = await db.orders.find_one(Q(user, {"id": order_id}), {"_id": 0})
     return order
 
 
@@ -859,9 +966,9 @@ async def pay_order(order_id: str, body: dict, user: dict = Depends(current_user
 @api.get("/payroll")
 async def payroll_summary(user: dict = Depends(current_user)):
     """Compute payroll from attendance records (last 30 days)."""
-    users = await db.users.find({}, {"_id": 0, "password": 0}).to_list(200)
+    users = await db.users.find(Q(user), {"_id": 0, "password": 0}).to_list(200)
     hourly_rate = {"owner": 0, "manager": 250, "chef": 220, "cashier": 130, "cleaner": 90, "helper": 100, "storekeeper": 140}
-    records = await db.attendance.find({}, {"_id": 0}).to_list(2000)
+    records = await db.attendance.find(Q(user), {"_id": 0}).to_list(2000)
     summary = []
     for u in users:
         user_recs = [r for r in records if r["user_id"] == u["id"] and r.get("hours")]
@@ -1203,7 +1310,8 @@ async def update_outlet(body: dict, user: dict = Depends(current_user)):
     outlet_name = body.get("outlet_name", "").strip()
     if not outlet_name:
         raise HTTPException(400, "outlet_name required")
-    await db.users.update_many({}, {"$set": {"outlet": outlet_name}})
+    await db.users.update_many({"org_id": user["org_id"]}, {"$set": {"outlet": outlet_name}})
+    await db.outlets.update_one({"org_id": user["org_id"]}, {"$set": {"name": outlet_name}})
     return {"ok": True, "outlet": outlet_name}
 
 
@@ -1222,7 +1330,7 @@ async def import_menu(file: UploadFile = File(...), user: dict = Depends(current
             price = float(row.get("price") or row.get("Price") or 0)
         except Exception:
             price = 0
-        doc = {
+        doc = D(user, {
             "id": str(uuid.uuid4()),
             "name": name,
             "name_hi": (row.get("name_hi") or "").strip() or None,
@@ -1232,7 +1340,7 @@ async def import_menu(file: UploadFile = File(...), user: dict = Depends(current
             "station": (row.get("station") or "main").strip(),
             "veg": (row.get("veg") or "true").lower() in ["true", "yes", "1", "veg"],
             "available": True,
-        }
+        })
         await db.menu.insert_one(doc)
         added += 1
     return {"added": added}
@@ -1252,9 +1360,10 @@ async def invite_staff(body: dict, user: dict = Depends(current_user)):
         "email": email,
         "name": body.get("name", email.split("@")[0]),
         "role": body.get("role", "helper"),
-        "outlet": user.get("outlet", "FeastCloud - Bengaluru"),
+        "outlet": user.get("outlet", ""),
         "lang": "en",
         "password": hash_pw(body.get("password", DEMO_PASSWORD)),
+        "org_id": user["org_id"],
     }
     await db.users.insert_one(doc)
     doc.pop("_id", None); doc.pop("password", None)
@@ -1378,8 +1487,8 @@ async def on_startup_org():
 
 @api.get("/organization")
 async def get_organization(user: dict = Depends(current_user)):
-    org = await db.organizations.find_one({}, {"_id": 0})
-    outlets = await db.outlets.find({}, {"_id": 0}).to_list(200)
+    org = await db.organizations.find_one({"id": user["org_id"]}, {"_id": 0})
+    outlets = await db.outlets.find({"org_id": user["org_id"]}, {"_id": 0}).to_list(200)
     return {"organization": org, "outlets": outlets}
 
 
@@ -1390,11 +1499,11 @@ async def create_outlet(body: dict, user: dict = Depends(current_user)):
     doc = {
         "id": str(uuid.uuid4()),
         "name": body.get("name", "New Outlet"),
-        "brand_id": body.get("brand_id", "brand-fc"),
+        "brand_id": body.get("brand_id", ""),
         "city": body.get("city", ""),
         "type": body.get("type", "casual"),
         "gst": body.get("gst", ""),
-        "org_id": SEED_ORG["id"],
+        "org_id": user["org_id"],
     }
     await db.outlets.insert_one(doc)
     doc.pop("_id", None)
@@ -1403,9 +1512,9 @@ async def create_outlet(body: dict, user: dict = Depends(current_user)):
 
 @api.get("/reports/cross-outlet")
 async def cross_outlet_report(user: dict = Depends(current_user)):
-    """Simulated per-outlet performance report (until orders carry outlet_id)."""
-    outlets = await db.outlets.find({}, {"_id": 0}).to_list(50)
-    orders = await db.orders.find({}, {"_id": 0}).to_list(2000)
+    """Simulated per-outlet performance report."""
+    outlets = await db.outlets.find({"org_id": user["org_id"]}, {"_id": 0}).to_list(50)
+    orders = await db.orders.find(Q(user), {"_id": 0}).to_list(2000)
     total_rev = sum(o.get("total", 0) for o in orders) or 1
     total_ord = len(orders) or 1
     # Distribute across outlets with deterministic split (real system would tag by outlet)
@@ -1427,16 +1536,16 @@ async def cross_outlet_report(user: dict = Depends(current_user)):
 # =========================================================
 @api.get("/inventory/{item_id}/batches")
 async def list_batches(item_id: str, user: dict = Depends(current_user)):
-    return await db.batches.find({"item_id": item_id}, {"_id": 0}).sort("expiry", 1).to_list(200)
+    return await db.batches.find(Q(user, {"item_id": item_id}), {"_id": 0}).sort("expiry", 1).to_list(200)
 
 
 @api.post("/inventory/{item_id}/batches")
 async def add_batch(item_id: str, body: dict, user: dict = Depends(current_user)):
-    item = await db.inventory.find_one({"id": item_id})
+    item = await db.inventory.find_one(Q(user, {"id": item_id}))
     if not item:
         raise HTTPException(404, "Item not found")
     qty = float(body.get("qty", 0))
-    doc = {
+    doc = D(user, {
         "id": str(uuid.uuid4()),
         "item_id": item_id,
         "item_name": item["name"],
@@ -1446,10 +1555,9 @@ async def add_batch(item_id: str, body: dict, user: dict = Depends(current_user)
         "expiry": body.get("expiry", ""),
         "received_at": datetime.now(timezone.utc).isoformat(),
         "cost_per_unit": float(body.get("cost_per_unit", item.get("cost_per_unit", 0))),
-    }
+    })
     await db.batches.insert_one(doc)
-    # Increment total inventory stock
-    await db.inventory.update_one({"id": item_id}, {"$set": {"stock": float(item["stock"]) + qty, "last_updated": doc["received_at"]}})
+    await db.inventory.update_one(Q(user, {"id": item_id}), {"$set": {"stock": float(item["stock"]) + qty, "last_updated": doc["received_at"]}})
     doc.pop("_id", None)
     return doc
 
@@ -1457,7 +1565,7 @@ async def add_batch(item_id: str, body: dict, user: dict = Depends(current_user)
 @api.get("/inventory/expiring")
 async def expiring_batches(days: int = 7, user: dict = Depends(current_user)):
     cutoff = (datetime.now(timezone.utc) + timedelta(days=days)).date().isoformat()
-    batches = await db.batches.find({"expiry": {"$lte": cutoff, "$ne": ""}}, {"_id": 0}).sort("expiry", 1).to_list(200)
+    batches = await db.batches.find(Q(user, {"expiry": {"$lte": cutoff, "$ne": ""}}), {"_id": 0}).sort("expiry", 1).to_list(200)
     return batches
 
 
